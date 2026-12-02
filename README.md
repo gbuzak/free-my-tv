@@ -15,6 +15,11 @@ Open source. Built with Claude Code. One button to undo.
 
 </div>
 
+> **About this fork.** This is a fork of [simbasjungles/free-my-tv](https://github.com/simbasjungles/free-my-tv) that adds a
+> **Futebol** tab: the day's games with live scores, tables, cup brackets, where each game shows and its highlights. It
+> is **only in the Google TV and Android TV app**, and was tested on a TCL Google TV. The LG and Samsung apps described below are the original project's: they don't have the Futebol tab,
+> and they weren't tested in this fork.
+
 ## What you get
 
 - **No ads.** No sponsored rows, banners or autoplaying promos. Not one.
@@ -87,6 +92,8 @@ If you built Free My TV yourself before, switch back to *Original* and uninstall
 
 ## LG TVs (webOS)
 
+*In this fork: the original project's LG app, without the Futebol tab, and not tested here.*
+
 The same home screen as an LG app: the picks, the glass shelf with your apps, the drawer with inputs, weather and prices, day and night, Home Settings and the shelf editor. It installs through LG's own Developer Mode, with nothing rooted or changed on the TV. LG's home screen stays where it is, and Free My TV is one press of a number key away (or in LG's app list, on remotes without them).
 
 You need an LG TV (webOS 3 or newer) and a computer on the same Wi-Fi, with Python 3.
@@ -112,6 +119,9 @@ On webOS 6 and newer, LG doesn't let apps installed through Developer Mode see w
 Developer Mode lasts about 40 days: open the Developer Mode app now and then and press **EXTEND**. To remove Free My TV, run `python3 webos/install.py 192.168.1.50 --uninstall`.
 
 ## Samsung TVs (Tizen)
+
+*In this fork: the original project's Samsung app, without the Futebol tab, and not tested here.
+TizenBrew Installer installs the original project's release.*
 
 The same home screen as a Samsung app, with everything the LG one has: the picks, the shelf, the drawer with the inputs, the weather and the prices, day and night, and its own settings. It installs through Samsung's own Developer Mode, with nothing rooted or changed on the TV, and Samsung's home screen stays where it is.
 
