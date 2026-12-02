@@ -248,11 +248,11 @@ final class HomeMode {
      * boot check and an update turn it back on.
      */
     static void ensureRemoteService(Context c, long delayMs) {
-        if (RemoteKeys.supported()) ModeJob.schedule(c, ModeJob.REMOTE, null, delayMs);
+        if (RemoteKeys.needsService()) ModeJob.schedule(c, ModeJob.REMOTE, null, delayMs);
     }
 
     static void ensureRemoteServiceNow(Context app) {
-        if (!RemoteKeys.supported() || !FREE.equals(state(app).optString("mode"))) return;
+        if (!RemoteKeys.needsService() || !FREE.equals(state(app).optString("mode"))) return;
         try (Adb adb = Adb.connect(app, 10_000, null)) {
             remoteService(app, adb, true);
         } catch (IOException e) {
@@ -413,7 +413,7 @@ final class HomeMode {
             s.put("mode", FREE).put("since", System.currentTimeMillis()).put("homeReverted", false)
                     .put("disabled", new JSONArray(sorted(disabled))).put("setupHome", setupHome);
             save(c, s);
-            if (RemoteKeys.supported()) {
+            if (RemoteKeys.needsService()) {
                 try {
                     remoteService(c, adb, true);
                 } catch (IOException e) {
@@ -608,6 +608,8 @@ final class HomeMode {
             if (!FREE.equals(s.optString("mode")) || AMAZON) return;
             List<String> fixed = new ArrayList<>();
             try (Adb adb = Adb.connect(app, 10_000, null)) {
+                if (RemoteKeys.keepsStockHome()) releaseStockHome(app, adb);
+                s = state(app);
                 Set<String> present = packages(adb, "");
                 Set<String> disabledNow = packages(adb, "-d");
                 Set<String> owners = wifiOwners(adb);
@@ -685,7 +687,8 @@ final class HomeMode {
                         fixed.add(pkg);
                     }
                 }
-                if (!reverted && !homeHolder(adb).contains(PKG)) {
+                // (On TCL the TV's own home app is on again and outranks ours: the check can't tell who holds Home.)
+                if (!reverted && !RemoteKeys.keepsStockHome() && !homeHolder(adb).contains(PKG)) {
                     adb.shell("cmd package set-home-activity " + HOME_ACTIVITY);
                     fixed.add(Ui.tr("the home screen"));
                 }
@@ -722,13 +725,34 @@ final class HomeMode {
         List<String> out = new ArrayList<>();
         String homePkg = home.contains("FallbackHome") ? null : packageOf(home);
         if (setupHome) out.add(GOOGLE_SETUP);
-        if (homePkg != null && !homePkg.equals(PKG)) out.add(homePkg);
-        if (TV_LAUNCHER.equals(homePkg)) out.add(TV_RECOMMENDATIONS);
+        boolean keep = RemoteKeys.keepsStockHome();   // TCL: the remote's app buttons and the gear go to the TV's own home app
+        if (homePkg != null && !homePkg.equals(PKG) && !keep) out.add(homePkg);
+        if (TV_LAUNCHER.equals(homePkg) && !keep) out.add(TV_RECOMMENDATIONS);
         String dreamPkg = packageOf(dream);
         if (dreamPkg != null && !dreamPkg.equals(PKG) && !dreamPkg.equals(homePkg)) out.add(dreamPkg);
         out.addAll(Arrays.asList(DEBLOAT));
         if (Config.DISABLE_ASSISTANT) out.addAll(Arrays.asList(ASSISTANT));
         return out;
+    }
+
+    /**
+     * TCL: the TV's own home app back on, and off our list (an earlier version turned it off). It only answers the remote's
+     * app buttons and the gear; RemoteKeyService gives the Home button back to ours whenever it comes up.
+     */
+    private static void releaseStockHome(Context c, Adb adb) throws IOException, JSONException {
+        JSONObject s = state(c);
+        String home = originalHome(s);
+        String pkg = home.contains("FallbackHome") ? null : packageOf(home);
+        if (pkg == null || pkg.equals(PKG)) return;
+        Set<String> disabled = new HashSet<>(stringList(s, "disabled"));
+        if (packages(adb, "-d").contains(pkg) && adb.shell("pm enable " + pkg).contains("new state: enabled")) AppLog.w("TV's home app back on: " + pkg);
+        if (disabled.remove(pkg)) {
+            disabled.remove(TV_RECOMMENDATIONS);
+            record(adb, disabled);
+            JSONObject latest = state(c);
+            latest.put("disabled", new JSONArray(sorted(disabled)));
+            save(c, latest);
+        }
     }
 
     /** The home screen in use now ("package/activity"): the HOME role holder, among the TV's home screens. */

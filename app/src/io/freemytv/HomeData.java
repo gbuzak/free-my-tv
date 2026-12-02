@@ -372,7 +372,7 @@ final class HomeData {
         if (theme.equals("light")) return false;
         long t = Shaders.timeOfDay(now, 0);
         long rise = Shaders.timeOfDay(sunrise, 6 * 60 * 60_000L);
-        long set = Shaders.timeOfDay(sunset, 18 * 60 * 60_000L);
+        long set = Shaders.timeOfDay(sunset, 18 * 60 * 60_000L) + 60 * 60_000L;   // night look starts 1 h after sunset
         return t < rise || t >= set;
     }
 

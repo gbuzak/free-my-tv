@@ -63,8 +63,15 @@ final class Recs {
     private static final int CACHE_VERSION = 4;
     private static final int MANHA = 0, TARDE = 1, NOITE = 2;
     /** Service name on TMDB (part of the name, lowercase) → TV app (HomeApps key, package). */
+    /** Claro tv+ (Brazil). Its only link opens its remote-control pairing, so a title opens the app's home, not the title's page. */
+    static final String CLARO_TV = "br.com.claro.now.smarttvclient";
     private static final String[][] SERVICES = {
         {"netflix", "netflix", "com.netflix.ninja"},
+        // TMDB's "Amazon Video" is the store where titles are rented or bought; the Prime Video app is what opens it.
+        // These rows come first: the Watchmode lookup takes the last row of a service, and that one must stay "prime video".
+        {"amazon video", "prime", "com.amazon.amazonvideo.livingroom"},
+        {"amazon video", "prime", "com.amazon.firebat"},
+        {"amazon video", "prime", "com.amazon.avod"},
         {"prime video", "prime", "com.amazon.amazonvideo.livingroom"},
         {"prime video", "prime", "com.amazon.firebat"},
         {"prime video", "prime", "com.amazon.avod"},
@@ -73,6 +80,9 @@ final class Recs {
         {"hulu", "hulu", "com.hulu.plus"},
         {"paramount", "paramount", "com.cbs.ott"},
         {"paramount", "paramount", "com.cbs.ca"},      // Paramount+ outside the US (a Sony in the UK; Canada)
+        // Paramount+ comes in Claro's plans in Brazil and plays inside Claro tv+: without Paramount's own app, Claro tv+ opens it
+        {"paramount", "paramount", CLARO_TV},
+        {"claro tv", "clarotv", CLARO_TV},
         {"peacock", "peacock", "com.peacocktv.peacockandroid"},
         {"peacock", "peacock", "com.peacock.peacockfiretv"},
         {"globoplay", "globoplay", "com.globo.globotv"},
@@ -99,6 +109,7 @@ final class Recs {
         SERVICE_NAME.put("disney", "Disney+");
         SERVICE_NAME.put("hulu", "Hulu");
         SERVICE_NAME.put("paramount", "Paramount+");
+        SERVICE_NAME.put("clarotv", "Claro tv+");
         SERVICE_NAME.put("peacock", "Peacock");
         SERVICE_NAME.put("globoplay", "Globoplay");
         SERVICE_NAME.put("max", "Max");
@@ -208,8 +219,14 @@ final class Recs {
         if (!hasKey(context)) return list;    // no TMDB key: no recommendations
         Map<String, Boolean> have = new HashMap<>();   // one look per app, not per title (this runs every 15 s)
         for (Pick p : picks) {
-            if ((kind == null || kind.equals(p.kind))
-                    && (!p.detailed || (p.pkg != null && have.computeIfAbsent(p.pkg, this::installed)))) list.add(p);   // app missing: skip
+            if (kind != null && !kind.equals(p.kind)) continue;
+            if (p.detailed) {      // app missing: skip
+                if (p.pkg == null) continue;
+                Boolean there = have.get(p.pkg);
+                if (there == null) have.put(p.pkg, there = installed(p.pkg));
+                if (!there) continue;
+            }
+            list.add(p);
         }
         if (list.isEmpty()) return list;
         long hour = System.currentTimeMillis() / 3600_000L;
@@ -229,6 +246,12 @@ final class Recs {
         int cut = t.indexOf(':');
         if (cut < 0) cut = t.indexOf(" - ");
         return (cut > 0 ? t.substring(0, cut) : t).trim();
+    }
+
+    /** Display name of a service key ("prime" → "Prime Video"). */
+    static String nameOf(String app) {
+        String n = SERVICE_NAME.get(app);
+        return n == null ? "" : n;
     }
 
     /** Name of the service the pick is on ("Netflix"), or empty. */
@@ -460,7 +483,7 @@ final class Recs {
     }
 
     /** Language of titles and genres (TMDB's "fr-FR", "zh-CN"…); the services come from the region. */
-    private static String lang() {
+    static String lang() {
         String lang = Ui.language;
         if (lang.equals("en")) return "en-US";
         if (lang.equals("pt")) return "pt-BR";
@@ -594,7 +617,7 @@ final class Recs {
     }
 
     /** The SERVICES row for a TMDB name: the installed one first, when a service has more than one package. */
-    private String[] service(String name, int providerId) {
+    String[] service(String name, int providerId) {
         String n = name.toLowerCase(Locale.ROOT);
         String[] first = null;
         // "HBO Max Amazon Channel", "Apple TV Amazon Channel"...: a subscription sold inside another app, not this one.
@@ -619,7 +642,7 @@ final class Recs {
     }
 
     /** The service's app is on the TV, and the service isn't hidden (an app the TV ships without a subscription, say). */
-    private boolean installed(String pkg) {
+    boolean installed(String pkg) {
         if (!HIDDEN.isEmpty()) for (String[] s : SERVICES) if (s[2].equals(pkg) && HIDDEN.contains(s[1])) return false;
         return HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
     }
@@ -633,7 +656,7 @@ final class Recs {
     // MARK: - Watchmode (the title's own page in its app; the free plan's web addresses are what the apps open)
 
     private static String linkKey(Pick p) {
-        return "wm:" + p.kind + p.id + p.app;
+        return "wm:3" + p.kind + p.id + p.app;     // "3": retries the Max and Globoplay titles saved empty before their Watchmode names were matched
     }
 
     private boolean needsLink(Pick p) {
@@ -642,7 +665,7 @@ final class Recs {
     }
 
     /** A key is set and Watchmode hasn't refused it (a refused key isn't tried again until it changes). */
-    private boolean linksOn() {
+    boolean linksOn() {
         String key = Config.WATCHMODE_KEY.trim();
         return !key.isEmpty() && cache.getInt("wm:refused", 0) != key.hashCode();
     }
@@ -668,7 +691,7 @@ final class Recs {
                     JSONObject s = sources.getJSONObject(i);
                     String name = s.optString("name").toLowerCase(Locale.ROOT).replace(" ", "");
                     String want = service[0].replace(" ", "");
-                    boolean same = want.equals("max") ? name.equals("max") : name.contains(want);
+                    boolean same = want.equals("max") ? maxName(name) : name.contains(want) || (p.app.equals("globoplay") && name.contains("globalplay"));
                     if (same && s.optString("type").equals("sub") && s.optString("web_url").startsWith("https://")) link = s.optString("web_url");
                 }
             }
@@ -681,6 +704,63 @@ final class Recs {
             linkRetryAt = System.currentTimeMillis() + 10 * 60_000L;   // quota or network: not again right away
             AppLog.w("watchmode: " + e.getMessage());
         }
+    }
+
+    /**
+     * A search result's own page in its app (Watchmode's web address), or null: a subscription's first, else a rental or a
+     * purchase on that service (Prime Video opens the Amazon store's page for a title that is only rented). Blocks on the network.
+     */
+    String titleLink(String kind, int id, String app) {
+        if (!linksOn() || app == null) return null;
+        String key = "wt3:" + kind + id + app;      // wt3: the "HBO Max" and "Globalplay" names; empty answers saved under "wt:" and "wt2:" came from older matching
+        String saved = cache.getString(key, null);
+        if (saved != null) return saved.isEmpty() ? null : saved;
+        if (System.currentTimeMillis() < linkRetryAt) return null;
+        try {
+            String link = "";
+            JSONArray found = new JSONObject(watchmode("/search/?search_field=tmdb_" + kind + "_id&search_value=" + id)).optJSONArray("title_results");
+            if (found != null && found.length() > 0) {
+                JSONArray sources = new JSONArray(watchmode("/title/" + found.getJSONObject(0).getInt("id") + "/sources/?regions=" + REGION));
+                String[] service = null;
+                for (String[] s : SERVICES) if (s[1].equals(app)) service = s;
+                int bestRank = 9;
+                for (int i = 0; service != null && i < sources.length(); i++) {
+                    JSONObject s = sources.getJSONObject(i);
+                    String name = s.optString("name").toLowerCase(Locale.ROOT).replace(" ", "");
+                    String want = service[0].replace(" ", "");
+                    boolean same = want.equals("max") ? maxName(name) : name.contains(want) || (app.equals("prime") && name.contains("amazon"))
+                            || (app.equals("globoplay") && name.contains("globalplay"));
+                    String url = s.optString("web_url");
+                    if (!same || !url.startsWith("https://")) continue;
+                    String type = s.optString("type");
+                    int rank = type.equals("sub") ? 0 : type.equals("rent") ? 1 : type.equals("buy") ? 2 : 3;
+                    if (rank < bestRank) {
+                        bestRank = rank;
+                        link = url;
+                    }
+                }
+            }
+            cache.edit().putString(key, link).apply();
+            return link.isEmpty() ? null : link;
+        } catch (Exception e) {
+            if ("Watchmode returned HTTP 401".equals(e.getMessage())) {
+                cache.edit().putInt("wm:refused", Config.WATCHMODE_KEY.trim().hashCode()).apply();
+            }
+            linkRetryAt = System.currentTimeMillis() + 10 * 60_000L;   // quota or network: not again right away
+            AppLog.w("watchmode: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Watchmode's autocomplete: the titles and people whose names START with the text (null without a usable key). Blocks on the network. */
+    JSONArray autocomplete(String text) throws IOException, org.json.JSONException {
+        if (!linksOn()) return null;
+        return new JSONObject(watchmode("/autocomplete-search/?search_type=1&search_value=" + URLEncoder.encode(text, "UTF-8"))).optJSONArray("results");
+    }
+
+    /** Watchmode's name for the service itself ("Max", now "HBO Max"), not Max sold inside another app ("MAX (Via Amazon Prime)"). */
+    private static boolean maxName(String name) {
+        return name.equals("max") || name.equals("hbomax");
     }
 
     private static String watchmode(String path) throws IOException {
@@ -697,7 +777,7 @@ final class Recs {
         }
     }
 
-    private JSONObject get(String path) throws IOException, org.json.JSONException {
+    JSONObject get(String path) throws IOException, org.json.JSONException {
         String key = readKey();
         if (key == null) throw new IOException("no TMDB key");
         boolean bearer = key.startsWith("eyJ");   // read access token (v4) or API key (v3)

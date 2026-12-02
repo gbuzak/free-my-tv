@@ -86,6 +86,13 @@ final class Prefs {
         return app.getSharedPreferences("settings", Context.MODE_PRIVATE);
     }
 
+    /** A club's crest found by name (Football.searchCrest), kept so the lookup isn't made again; null when not found yet. */
+    static String foundCrest(String club) { return sp().getString("crest_" + club, null); }
+    static void setFoundCrest(String club, String url) { sp().edit().putString("crest_" + club, url).apply(); }
+    /** When a club's crest was last searched for in vain (0 = never): it isn't searched again for a week. */
+    static long crestMissAt(String club) { return sp().getLong("crestmiss_" + club, 0); }
+    static void setCrestMiss(String club, long at) { sp().edit().putLong("crestmiss_" + club, at).apply(); }
+
     /**
      * Reads the file again if another process changed it. On Android 11 the screensaver runs in the main process
      * (ScreensaverAlone), which otherwise keeps the values it first read, whatever the settings screen in :home saves.
@@ -185,6 +192,46 @@ final class Prefs {
         put("shelf", sb.toString());
     }
 
+    // MARK: - Football
+
+    /** What the user turned on (true) or off (false) in the Futebol tab's list of competitions; the others follow Football.defaultLeague. */
+    static java.util.Map<String, Boolean> footballChoices() {
+        java.util.Map<String, Boolean> out = new java.util.HashMap<>();
+        for (String p : sp().getString("footballChoices", "").split("\n")) {
+            if (p.length() > 1) out.put(p.substring(1), p.charAt(0) == '+');
+        }
+        return out;
+    }
+
+    /** The Futebol tab's list: false by country and league, true all together by kickoff time. */
+    static boolean footballByTime() { return sp().getBoolean("footballByTime", false); }
+
+    static void setFootballByTime(boolean byTime) { sp().edit().putBoolean("footballByTime", byTime).apply(); }
+
+    /** The clubs marked with a star in the search; "Meus times" shows only their games. */
+    static java.util.Set<String> favoriteClubs() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String p : sp().getString("favClubs", "").split("\n")) if (!p.isEmpty()) out.add(p);
+        return out;
+    }
+
+    static void setFavoriteClubs(java.util.Set<String> clubs) {
+        sp().edit().putString("favClubs", android.text.TextUtils.join("\n", clubs)).apply();
+    }
+
+    static boolean footballFavs() { return sp().getBoolean("footballFavs", false); }
+
+    static void setFootballFavs(boolean on) { sp().edit().putBoolean("footballFavs", on).apply(); }
+
+    // No version++: HomeActivity would rebuild the home screen for a choice only the football tab reads.
+    static void setFootballChoices(java.util.Map<String, Boolean> choices) {
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, Boolean> e : choices.entrySet()) {
+            sb.append(sb.length() == 0 ? "" : "\n").append(e.getValue() ? '+' : '-').append(e.getKey());
+        }
+        sp().edit().putString("footballChoices", sb.toString()).apply();
+    }
+
     // MARK: - Sleep timer
 
     /** When the sleep timer ends (System.currentTimeMillis); SleepTimer's alarm says whether it's still on. */
@@ -226,6 +273,38 @@ final class Prefs {
         StringBuilder sb = new StringBuilder();
         for (String p : keys) sb.append(sb.length() == 0 ? "" : ",").append(p);
         put("topButtons", sb.toString());
+    }
+
+    // MARK: - Home screen tabs (Settings > Home Settings > Tabs)
+
+    /** Every tab the home screen has, in the built-in order. */
+    static final String[] ALL_TABS = {"futebol", "explorar", "filmes", "series"};
+
+    /** The tabs shown, in order: what the person picked (at least one), or all of them in the built-in order. */
+    static List<String> tabs() {
+        List<String> out = new ArrayList<>();
+        String v = sp().getString("tabs", null);
+        if (v != null) {
+            for (String p : v.split(",")) {
+                if (!p.isEmpty() && java.util.Arrays.asList(ALL_TABS).contains(p) && !out.contains(p)) out.add(p);
+            }
+        }
+        List<String> result = out.isEmpty() ? new ArrayList<>(java.util.Arrays.asList(ALL_TABS)) : out;
+        // Explorar mixes the same shelves as Filmes and Séries: taken off once (it comes back from the tabs editor in the settings)
+        if (!sp().getBoolean("tabExplorarDropped", false)) {
+            sp().edit().putBoolean("tabExplorarDropped", true).apply();
+            if (result.contains("explorar") && result.size() > 1) {
+                result.remove("explorar");
+                setTabs(result);
+            }
+        }
+        return result;
+    }
+
+    static void setTabs(List<String> ids) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : ids) sb.append(sb.length() == 0 ? "" : ",").append(p);
+        put("tabs", sb.toString());
     }
 
     // MARK: - Remote buttons

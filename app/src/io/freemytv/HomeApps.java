@@ -90,6 +90,7 @@ final class HomeApps {
      */
     private static final String[][] SHELF = {
         {"netflix", "Netflix", "com.netflix.ninja", "E50914", "", "1"},
+        {"plex", "Plex", "com.plexapp.android", "E5A00D", "", "1"},
         {"youtube", "YouTube", "com.google.android.youtube.tv", "FF0033", "play", "1"},
         {"youtube", "YouTube", "com.amazon.firetv.youtube", "FF0033", "play", "1"},
         {"prime", "Prime Video", "com.amazon.amazonvideo.livingroom", "1A98FF", "tint", "0.96"},
@@ -181,6 +182,11 @@ final class HomeApps {
                 it.key = pkg;
                 it.label = ri != null ? String.valueOf(ri.loadLabel(pm)) : pkg;
                 it.setTile(appTile(c, null, pkg, 0));
+                // The HDMI 1 app, when that input is named "Claro" in the TV's settings: a Claro button
+                if (HDMI1_APP.equals(pkg) && claroInput(c)) {
+                    it.label = "Claro";
+                    it.setTile(claroTile(c));
+                }
             } else {
                 it.key = d[0];
                 it.label = d[1];
@@ -530,9 +536,22 @@ final class HomeApps {
             case APP:
                 intent = launchIntent(a.getPackageManager(), it.pkg);
                 plain = intent;
+                // The TV's own app on the shelf: its plain launcher resumes the last source (the HDMI box, say). Tune the antenna.
+                if (it.uri == null && java.util.Arrays.asList(LIVE_TV_APPS).contains(it.pkg) && tunerInput(a) != null) {
+                    Intent tune = liveTv(a);
+                    if (tune != null) {
+                        intent = tune;
+                        break;
+                    }
+                }
                 if (plain != null) plain.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                 if (intent != null && it.uri != null) {
                     intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(it.uri)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(it.pkg);
+                    // Netflix ignores the title's address when it is already open or when no source is named: it opens its own home.
+                    // Like the TV launchers do, name its activity and the source (30) and start it in a fresh task.
+                    if ("com.netflix.ninja".equals(it.pkg) && plain != null && plain.getComponent() != null) {
+                        intent.setComponent(plain.getComponent()).putExtra("source", "30").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    }
                 }
                 break;
             case LIVE_TV:
@@ -1095,6 +1114,51 @@ final class HomeApps {
         Bitmap out = Ui.downscale(big, w, h);
         if (out != big) big.recycle();
         return out;
+    }
+
+    /** The app that opens HDMI 1 (a shortcut app people install on TCL TVs). */
+    private static final String HDMI1_APP = "com.mpiero.android.tvhdmi1";
+
+    /** Whether one of the TV's HDMI inputs carries "Claro" in the name its owner gave it. */
+    private static boolean claroInput(Context c) {
+        for (Item it : inputs(c, true)) {
+            if (it.label != null && it.label.toLowerCase(Locale.ROOT).contains("claro")) return true;
+        }
+        return false;
+    }
+
+    /** A Claro button: its round logo (assets/logos/claro.png) on a dark card; without the file, a drawn red one. */
+    private static synchronized Bitmap claroTile(Context c) {
+        if (TILES.containsKey("claro-input")) return TILES.get("claro-input");
+        Bitmap logo = ownLogo(c, "claro");
+        if (logo != null) {
+            Bitmap tile = darkTile(TILE_W, TILE_H);
+            int size = Math.round(TILE_H * 0.82f);
+            Bitmap small = Ui.downscale(logo, size, size);
+            new Canvas(tile).drawBitmap(small, Math.round((TILE_W - size) / 2f), Math.round((TILE_H - size) / 2f),
+                    new Paint(Paint.FILTER_BITMAP_FLAG));
+            if (small != logo) small.recycle();
+            tile.setHasMipMap(true);
+            TILES.put("claro-input", tile);
+            return tile;
+        }
+        Bitmap b = Bitmap.createBitmap(TILE_W, TILE_H, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(b);
+        Paint bg = new Paint();
+        bg.setShader(new LinearGradient(0, 0, 0, TILE_H, 0xFFE8231B, 0xFFB5120D, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, TILE_W, TILE_H, bg);
+        Paint text = Ui.text(Ui.semibold, TILE_H * 0.36f, 0xFFFFFFFF);
+        text.setTextAlign(Paint.Align.CENTER);
+        float baseline = TILE_H * 0.58f;
+        canvas.drawText("claro", TILE_W / 2f, baseline, text);
+        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setStrokeWidth(TILE_H * 0.025f);
+        ring.setColor(0xCCFFFFFF);
+        canvas.drawCircle(TILE_W / 2f, TILE_H * 0.8f, TILE_H * 0.055f, ring);
+        b.setHasMipMap(true);
+        TILES.put("claro-input", b);
+        return b;
     }
 
     /** Settings and the like: the icon in white on a dark card. */

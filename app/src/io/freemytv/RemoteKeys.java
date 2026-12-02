@@ -48,13 +48,28 @@ final class RemoteKeys {
         return TCL || STEM_NETFLIX || KTC || SONY || XIAOMI || HISENSE;
     }
 
+    /** The accessibility service (RemoteKeyService): the key filter on most brands, the home hand-back on TCL. */
+    static boolean needsService() {
+        return supported();
+    }
+
+    /**
+     * TCL hands the remote's app buttons and the gear to Google TV's own home app (a broadcast with its component
+     * written in the system), so with that app off they do nothing inside other apps. It stays on, and RemoteKeyService
+     * gives the Home button back to our home screen. (A key filter would see the keys instead, but it stops a held
+     * volume key from repeating.)
+     */
+    static boolean keepsStockHome() {
+        return TCL;
+    }
+
     private static boolean is(String maker) {
         return maker.equalsIgnoreCase(Build.MANUFACTURER) || maker.equalsIgnoreCase(Build.BRAND);
     }
 
     /** Opens the app for this key on its first press. True if the key is ours and in use (it is then consumed). */
     static boolean onKey(Context c, KeyEvent e) {
-        if (!supported()) return false;
+        if (!supported() || keepsStockHome()) return false;   // on TCL the TV's own home app answers the buttons
         // BUTTON_3 is also a game controller's button: keys from a gamepad or a joystick are left alone.
         int source = e.getSource();
         if ((source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD

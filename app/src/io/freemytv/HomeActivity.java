@@ -38,6 +38,8 @@ public class HomeActivity extends Activity {
             return;
         }
         Ui.init(this);
+        // The Home button's helper service goes off when the app is force-stopped: whenever the home screen opens, it is put back
+        HomeMode.ensureRemoteService(this, 2000);
         home = new HomeView(this);
         setContentView(home);
         getWindow().setBackgroundDrawable(null);

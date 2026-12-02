@@ -154,7 +154,7 @@ public class SettingsActivity extends Activity {
         // order) and the selection.
         private final List<String[]> shelfRows = new ArrayList<>();
         private final List<String> shelfOrder = new ArrayList<>();
-        private boolean editingTop;
+        private boolean editingTop, editingTabs;
         private int pickFor, pickCurrent, pickScroll;   // pickFor: the remote button (index + 1)
         private static final int PICK_CITY = 0, PICK_LANGUAGE = -1, PICK_SLEEP = -2, PICK_PLACE = -3;
         /** Sleep Timer's pickers (PICK_SLEEP and below): their choices as {value, name}, and the value now. */
@@ -283,6 +283,9 @@ public class SettingsActivity extends Activity {
                     if (at >= shelfRows.size()) return "";
                     String[] app = shelfRows.get(at);
                     int place = shelfOrder.indexOf(app[0]);
+                    if (editingTabs) {
+                        return app[1] + ", " + (place >= 0 ? Ui.trf("in the tabs, place {n}", "n", place + 1) : Ui.tr("hidden tab"));
+                    }
                     if (editingTop) {
                         return app[1] + ", " + (place >= 0 ? Ui.trf("in the top buttons, place {n}", "n", place + 1)
                                 : Ui.tr("not in the top buttons"));
@@ -679,6 +682,11 @@ public class SettingsActivity extends Activity {
                             } else if (screen == PICKER) {
                                 focus = pickFor - 1;
                                 screen = REMOTE_KEYS;
+                            } else if (screen == SHELF_EDIT && editingTabs) {
+                                editingTabs = false;
+                                focus = TABS_ROW;   // back to the Tabs row of Home Settings (it is on the list's first screen)
+                                pickScroll = 0;
+                                screen = HOME_SETTINGS;
                             } else {
                                 focus = screen == HOME_SETTINGS ? 2 : screen == SHELF_EDIT ? (editingTop ? 4 : 3)
                                         : screen == REMOTE_KEYS ? 5 : screen == POWER ? 6 : 0;
@@ -698,8 +706,8 @@ public class SettingsActivity extends Activity {
         // MARK: - Home Settings and Remote Buttons
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
-        /** Home Settings: language, temperature, theme, my photos, sounds, weather, city, forecast, quotes, then one row per coin. */
-        private static final int PHOTOS_ROW = 3, CITY_ROW = 6, FORECAST_ROW = 7, QUOTES_ROW = 8, COIN_ROWS = 9;
+        /** Home Settings: language, temperature, theme, my photos, sounds, weather, city, forecast, quotes, tabs, then one row per coin. */
+        private static final int PHOTOS_ROW = 3, CITY_ROW = 6, FORECAST_ROW = 7, QUOTES_ROW = 8, TABS_ROW = 9, COIN_ROWS = 10;
         /** Home Settings rows on screen at once (what fits above the hints at 1080p); a longer list scrolls. */
         private static final int SETTINGS_VISIBLE = 10;
 
@@ -718,6 +726,7 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("City"));
             l.add(Ui.tr("Forecast"));
             l.add(Ui.tr("Quotes widget"));
+            l.add(Ui.tr("Tabs"));
             l.add("Bitcoin");
             l.add("Ethereum");
             l.add("Solana");
@@ -742,6 +751,7 @@ public class SettingsActivity extends Activity {
             v[CITY_ROW] = !cityStatus.isEmpty() ? cityStatus : Prefs.city().isEmpty() ? "—" : Prefs.city();
             v[FORECAST_ROW] = Prefs.forecast().equals("days") ? Ui.tr("Next days") : Ui.tr("Next hours");
             v[QUOTES_ROW] = onOff(Prefs.quotes());
+            v[TABS_ROW] = Prefs.tabs().size() + " / " + Prefs.ALL_TABS.length;
             // No quotes widget, nowhere to show prices: the coins read as off (and stay locked) until it is back on.
             for (int i = COIN_ROWS; i < v.length; i++) v[i] = onOff(Prefs.quotes() && Prefs.coin(i - COIN_ROWS));
             return v;
@@ -1010,6 +1020,7 @@ public class SettingsActivity extends Activity {
                     Prefs.setForecast(Prefs.forecast().equals("days") ? "hours" : "days");
                     return;
                 case QUOTES_ROW: Prefs.setQuotes(!Prefs.quotes()); break;
+                case TABS_ROW: return;   // OK opens the tabs editor
                 default:
                     if (!Prefs.quotes()) return;
                     Prefs.setCoin(row - COIN_ROWS, !Prefs.coin(row - COIN_ROWS));
@@ -1097,7 +1108,22 @@ public class SettingsActivity extends Activity {
 
         // MARK: - Shelf editor
 
+        /** Home Settings > Tabs: the same editor, listing the five tabs (shown ones first, in order). */
+        private void openTabsEditor() {
+            editingTop = false;
+            editingTabs = true;
+            shelfOrder.clear();
+            shelfOrder.addAll(Prefs.tabs());
+            List<String[]> candidates = new ArrayList<>();
+            for (String id : Prefs.ALL_TABS) candidates.add(new String[] {id, HomeView.tabName(id)});
+            rebuildShelfRows(candidates);
+            pickScroll = 0;
+            focus = 0;
+            screen = SHELF_EDIT;
+        }
+
         private void openShelfEditor(boolean top) {
+            editingTabs = false;
             editingTop = top;
             shelfOrder.clear();
             if (top) {
@@ -1136,14 +1162,18 @@ public class SettingsActivity extends Activity {
                 focus = i - pickScroll;
                 break;
             }
-            if (editingTop) Prefs.setTopButtons(shelfOrder); else Prefs.setShelf(shelfOrder);
+            if (editingTabs) Prefs.setTabs(shelfOrder);
+            else if (editingTop) Prefs.setTopButtons(shelfOrder);
+            else Prefs.setShelf(shelfOrder);
         }
 
         /** OK: puts the app on the shelf (at the end) or takes it off. */
         private void toggleShelfApp() {
             String pkg = shelfRows.get(pickScroll + focus)[0];
-            if (shelfOrder.contains(pkg)) shelfOrder.remove(pkg);
-            else if (editingTop || shelfOrder.size() < HomeApps.maxShelf(getContext())) shelfOrder.add(pkg);   // three buttons: no limit to reach
+            if (shelfOrder.contains(pkg)) {
+                if (editingTabs && shelfOrder.size() <= 1) return;   // the home screen keeps at least one tab
+                shelfOrder.remove(pkg);
+            } else if (editingTop || editingTabs || shelfOrder.size() < HomeApps.maxShelf(getContext())) shelfOrder.add(pkg);   // three buttons: no limit to reach
             else return;
             refreshShelfRows(pkg);
         }
@@ -1160,7 +1190,7 @@ public class SettingsActivity extends Activity {
 
         private void drawShelfEditor(Canvas c) {
             Paint heading = Ui.text(Ui.displaySemibold, 34 * k, 0xFFFFFFFF);
-            c.drawText(editingTop ? Ui.tr("Top Buttons") : Ui.tr("Shelf"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
+            c.drawText(editingTabs ? Ui.tr("Tabs") : editingTop ? Ui.tr("Top Buttons") : Ui.tr("Shelf"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
             int rows = rowCount();
             for (int i = 0; i < rows; i++) {
                 String[] app = shelfRows.get(pickScroll + i);
@@ -1185,10 +1215,11 @@ public class SettingsActivity extends Activity {
             }
             Paint hint = Ui.text(Ui.regular, 23 * k, 0x8CFFFFFF);
             float hy = (LIST_TOP + 20 + rows * (LIST_ROW_H + LIST_ROW_GAP) + 36) * k;
-            if (!editingTop && HomeApps.lowRam(getContext())) {
+            if (!editingTop && !editingTabs && HomeApps.lowRam(getContext())) {
                 c.drawText(Ui.tr("This TV has little memory, so the shelf holds fewer apps."), LIST_X * k + 30 * k, hy + 38 * k, hint);
             }
-            c.drawText(editingTop ? Ui.tr("OK adds or removes a button. ← → change the order.")
+            c.drawText(editingTabs ? Ui.tr("OK shows or hides a tab. ← → change the order.")
+                    : editingTop ? Ui.tr("OK adds or removes a button. ← → change the order.")
                     : HomeApps.maxShelf(getContext()) == Integer.MAX_VALUE ? Ui.tr("OK adds or removes an app. ← → change the order.")
                     : Ui.trf("OK adds or removes (up to {n}). ← → change the order.", "n", HomeApps.maxShelf(getContext())),
                     LIST_X * k + 30 * k, hy, hint);
@@ -1344,6 +1375,8 @@ public class SettingsActivity extends Activity {
             } else if (screen == HOME_SETTINGS && pickScroll + focus == PHOTOS_ROW) {
                 askRemovePhotos();
                 return;
+            } else if (screen == HOME_SETTINGS && pickScroll + focus == TABS_ROW) {
+                openTabsEditor();
             } else if (screen == POWER) {
                 activatePower();
             } else if (screen == HOME_SETTINGS) {

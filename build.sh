@@ -65,6 +65,9 @@ final class Config {
 
     static final String TMDB_KEY = "$(prop tmdb_key '')";
     static final String WATCHMODE_KEY = "$(prop watchmode_key '')";
+    static final String USER_NAME = "$(prop user_name '')";
+    static final String TV_CHANNELS = "$(prop tv_channels '')";
+    static final String CLARO_CHANNELS = "$(prop claro_channels '')";
     static final String TMDB_REGION = "$REGION";
     static final String LATITUDE = "$LAT";
     static final String LONGITUDE = "$LON";
@@ -131,7 +134,10 @@ esac
 CPSEP=:; BAT=; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CPSEP=";"; BAT=.bat ;; esac
 "$JAVAC" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ$CPSEP$BT/core-lambda-stubs.jar" -classpath "$AJ" \
   -encoding UTF-8 -d out/classes $(find app/src out/gen -name '*.java')
-"$BT/d8$BAT" --release --min-api 26 --lib "$AJ" --output out $(find out/classes -name '*.class')
+# The classes go to d8 as one jar: listed one by one, they outgrow the command line of Windows' .bat files.
+rm -f out/classes.jar
+"${JAVA_HOME:+$JAVA_HOME/bin/}jar" -c -M -f out/classes.jar -C out/classes .
+"$BT/d8$BAT" --release --min-api 26 --lib "$AJ" --output out out/classes.jar
 if command -v zip >/dev/null; then (cd out && zip -qj base.apk classes.dex)
 else "${JAVA_HOME:+$JAVA_HOME/bin/}jar" -u -M -f out/base.apk -C out classes.dex; fi # Git Bash has no zip
 "$BT/zipalign" -f -p 4 out/base.apk out/aligned.apk

@@ -59,7 +59,7 @@ import java.util.function.Consumer;
  * Measurements are in a 1920×1080 space (k = width / 1920). The screen is split into layers so the TV's weak GPU only
  * redraws what changed.
  */
-final class HomeView extends ViewGroup implements Choreographer.FrameCallback, HomeData.Listener, Recs.Listener {
+final class HomeView extends ViewGroup implements Choreographer.FrameCallback, HomeData.Listener, Recs.Listener, Football.Listener {
     // tvOS grid (Human Interface Guidelines): content inside the safe area, 80 px from the sides and 60 from top and
     // bottom; 40 px between items; 7 columns of 217 px (the apps). The shelf glass extends 36 px past the tiles (the
     // same padding on all four sides) and the tile corners are concentric with it (glass radius = radius + padding).
@@ -88,25 +88,73 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final long TOAST_MS = 6000, FADE_MS = 800;
     /** Blur radii of the shadow and shadowDeep paints (Shadows needs them to draw the same blur on older TVs). */
     private static final float SHADOW_BLUR = 26, DEEP_BLUR = 30;
-    private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7;
+    private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7, TABLE = 8;
     private static final int Z_STATUS = 0, Z_HERO = 1, Z_SHELF = 2, Z_DRAWER = 3;
     private static final ExecutorService LOADER = Executors.newSingleThreadExecutor();
     // Light design (the L_ constants): title, tab bar, three recommendation cards and the shelf.
     // The tab bar is a 68 px capsule; the cards sit on the 5-column grid (the wide one spans 3).
     private static final float L_TITLE_BASE = 130, L_TABBAR_TOP = 158, L_TABBAR_H = 68, L_CARDS_TOP = 262, L_CARD_H = 442;
-    private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 103;
+    private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 50, L_BUTTON_GAP = 12, L_BUTTON_CY = 111;
+    private static final float L_GREET_BASE = 58, L_TIME_BASE = 142;
     private static final float L_PLATTER_TOP = 814, L_TILE_H = 126;
     private static final float L_DATE_BASE = 330, L_CLOCK_BASE = 540, L_WEATHER_BASE = 626, L_QUOTES_BASE = 694;
     private static final int L_INK = 0xFF1D1D1F, L_DIM = 0xFF6E6E73, L_FAINT = 0xFF8E8E93;
-    private static String[] tabs;
-    private static int tabsGeneration = -1;
-    private static final String[] TAB_KIND = {null, "movie", "tv"};
-    private static final int Z_TOP = 4, Z_CARDS = 5;
+    /**
+     * The tabs: Futebol (FootballPanel), Explorar, Filmes and Séries (TitlesPanel). Which ones show, and in
+     * what order, is the person's choice (Settings > Home Settings > Tabs): tabIds holds them left to right, tabCount
+     * is how many, and `tab` is the position of the selected one.
+     */
+    private static final int MAX_TABS = 4;
+    private final String[] tabIds = new String[MAX_TABS];
+    private int tabCount;
+
+    private void readTabs() {
+        List<String> ids = Prefs.tabs();
+        tabCount = Math.min(MAX_TABS, ids.size());
+        for (int i = 0; i < tabCount; i++) tabIds[i] = ids.get(i);
+    }
+
+    private String tabId() {
+        return tabIds[Math.max(0, Math.min(tab, tabCount - 1))];
+    }
+
+    /** The tab the home screen opens on: Explorar when it is shown, else the first one. */
+    private int homeTab() {
+        for (int i = 0; i < tabCount; i++) if ("explorar".equals(tabIds[i])) return i;
+        return 0;
+    }
+
+    private boolean footTab() {
+        String id = tabId();
+        return "futebol".equals(id);
+    }
+
+    /** What the TitlesPanel shows for the selected tab: null = Explorar (movies and shows), "movie" or "tv". */
+    private String titlesKind() {
+        String id = tabId();
+        return "filmes".equals(id) ? "movie" : "series".equals(id) ? "tv" : null;
+    }
+
+    /** Points the football and titles panels at the selected tab. */
+    private void showTabPanel() {
+        if (!footTab()) titles.setKind(titlesKind());
+    }
+
+    /** "Olá, Ana" in Portuguese when config.properties has user_name; "For You" otherwise. */
+    private static String greeting() {
+        String name = Config.USER_NAME.trim();
+        return !name.isEmpty() && Ui.language.startsWith("pt") ? "Olá, " + name : Ui.tr("For You");
+    }
+    private static final int Z_TOP = 4, Z_CARDS = 5, Z_FOOT = 10;
 
     private final Activity activity;
     private final Scene scene = new Scene();
     private final HomeData data;
     private final Recs recs;
+    private final Football football;
+    private final FootballPanel foot;
+    private final TitlesPanel titles;
+    private final RectF footArea = new RectF();
     private final Click click;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SharedPreferences ui;
@@ -123,7 +171,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         @Override public void hold(int id) { a11yHold(); }
     });
     private final RectF a11yRect = new RectF();
-    private final Layer sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer;
+    private final Layer sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer, tableLayer;
     private int zone = Z_SHELF;
 
     // Night look (like Apple's "Automatic" appearance): darker from sunset to sunrise, with a 2 s transition.
@@ -137,16 +185,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private Shader nightGradient;
 
     // At the top: tabs (0 to 2) and icon-only buttons (3 to 5); the three cards
-    private int tab, topIndex, cardIndex;
+    private int tab, topIndex, cardIndex;    // opens on Explore when it is shown (homeTab), else the first tab
     private int widgetIndex;    // with TalkBack on, the drawer's weather (0) or quotes (1) card can take the focus
     private List<Recs.Pick> cards = new ArrayList<>();
     // The three tabs, then the round buttons at the top right (up to HomeApps.MAX_TOP).
-    private final Spring[] topFocus = new Spring[3 + HomeApps.MAX_TOP];
-    private final RectF[] topRects = new RectF[3 + HomeApps.MAX_TOP];
+    private final Spring[] topFocus = new Spring[MAX_TABS + HomeApps.MAX_TOP];
+    private final RectF[] topRects = new RectF[MAX_TABS + HomeApps.MAX_TOP];
     private final Spring[] cardFocus = new Spring[3];
     private final RectF[] cardRects = new RectF[3];
     private final List<HomeApps.Item> lightButtons = new ArrayList<>();
-    private Paint lTitle, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lClockQuote;
+    private Paint lTitle, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lClockQuote, lHeadTime, lHeadDate, lGreet, lBtn;
+    private String greetSource = "", greetUpper = "", headDate = "";
     private Shader lightGradient;
 
     // Shelf
@@ -231,6 +280,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private long toastAt;
 
     // Frames
+    private boolean tableDirty, tableBlurred;
     private boolean running, tilesDirty, statusDirty, heroDirty, drawerDirty, gridDirty, motionDirty = true;
     private boolean drawerWasMoving, idle;
     private long lastNanos, resumedAt, lastStep;
@@ -323,6 +373,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 case TILES: drawTiles(c); break;
                 case DRAWER: drawDrawer(c); break;
                 case SHEET: drawSheet(c); break;
+                case TABLE: foot.drawOverlay(c, k, dark(), footArea); break;
                 default: drawToast(c); break;
             }
             scene.setOffset(0, 0);
@@ -353,6 +404,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             wake();
             data.refreshIfStale();
             recs.refreshIfStale();
+            football.refreshIfStale();
             checkNotices();
             updatePalette();
             checkNight(true);
@@ -367,6 +419,65 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         activity = a;
         data = HomeData.get(a);
         recs = Recs.get(a);
+        football = Football.get(a);
+        foot = new FootballPanel(a, football, new FootballPanel.Host() {
+            @Override public void redraw() {
+                heroDirty = true;
+                tableDirty = true;
+                wake();
+            }
+            @Override public void toast(String text) {
+                showToast(text);
+            }
+            @Override public boolean installed(String pkg) {
+                return HomeApps.launchIntent(activity.getPackageManager(), pkg) != null;
+            }
+            @Override public boolean open(String pkg, String uri, String label) {
+                RectF r = footArea;
+                boolean opened = HomeApps.open(activity, HomeApps.app(pkg, label, uri), HomeView.this,
+                        Math.round(r.centerX()), Math.round(r.centerY()), 1, 1);
+                if (opened) click.open();
+                return opened;
+            }
+            @Override public boolean openLiveTv(String channel) {
+                HomeApps.Item it = new HomeApps.Item();
+                it.kind = HomeApps.LIVE_TV;
+                it.label = channel;
+                return openTv(it, channel, Config.TV_CHANNELS, true);
+            }
+            @Override public boolean openClaro(String channel, boolean app, String home, String away) {
+                if (app) return openClaroApp(channel, home, away);
+                for (HomeApps.Item it : drawerItems) {
+                    if (it.kind == HomeApps.INPUT && it.label != null && it.label.toLowerCase(java.util.Locale.ROOT).contains("claro")) {
+                        if (!it.connected) {    // the box is off or sends no signal: the app of the channel instead
+                            showToast("A Claro está desligada ou sem sinal: abrindo pelo aplicativo.");
+                            return false;
+                        }
+                        return openTv(it, channel, Config.CLARO_CHANNELS, false);
+                    }
+                }
+                return false;
+            }
+        });
+        titles = new TitlesPanel(a, Catalog.get(a), new TitlesPanel.Host() {
+            @Override public void redraw() {
+                heroDirty = true;
+                wake();
+            }
+            @Override public void toast(String text) {
+                showToast(text);
+            }
+            @Override public boolean open(String pkg, String uri, String label) {
+                RectF r = footArea;
+                boolean opened = HomeApps.open(activity, HomeApps.app(pkg, label, uri), HomeView.this,
+                        Math.round(r.centerX()), Math.round(r.centerY()), 1, 1);
+                if (opened) click.open();
+                return opened;
+            }
+        });
+        readTabs();
+        tab = topIndex = homeTab();
+        showTabPanel();
         click = new Click(a);
         shelfVisible = HomeApps.shelfVisible(a);
         ui = a.getSharedPreferences("home-ui", Context.MODE_PRIVATE);
@@ -381,13 +492,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         tiles = new Layer(a, TILES);
         drawerLayer = new Layer(a, DRAWER);
         sheetLayer = new Layer(a, SHEET);
+        tableLayer = new Layer(a, TABLE);
         toastLayer = new Layer(a, TOAST);
         // Hardware layers on the GPU: only the one that changed is redrawn; moving, fading and scaling stay cheap.
         // Not on Android 8 to 11: on older GPUs (a Mi Box 3's Mali-450) redrawing and compositing a big layer on every
         // frame cost more than drawing straight to the screen (measured: focus on the picks 33 → 12 ms a frame, the
         // drawer 19 → 17 ms).
-        for (View v : new View[] {heroLayer, status, platter, tiles, drawerLayer, sheetLayer}) v.setLayerType(Ui.LEGACY ? LAYER_TYPE_NONE : LAYER_TYPE_HARDWARE, null);
-        for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer}) {
+        for (View v : new View[] {heroLayer, status, platter, tiles, drawerLayer, sheetLayer, tableLayer}) v.setLayerType(Ui.LEGACY ? LAYER_TYPE_NONE : LAYER_TYPE_HARDWARE, null);
+        for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, tableLayer, toastLayer}) {
             v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);   // TalkBack reads the items (Spoken)
             addView(v);
         }
@@ -405,6 +517,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         recs.setLight(true);
         checkNight(false);
         sheetLayer.setVisibility(INVISIBLE);
+        tableLayer.setVisibility(INVISIBLE);
         scene.setMotion(0.6f, 0f);
         updatePalette();
         // First time: right away (a cold start opens with the apps already there); missing logos come from reload().
@@ -434,9 +547,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lastStep = 0;
         data.addListener(this);
         recs.addListener(this);
+        football.addListener(this);
         data.refreshIfStale();
         recs.refreshIfStale();
+        football.refreshIfStale();
         Photos.importInbox(getContext(), ownReady);   // photos a computer just sent
+        // The Google Photos album sync was cancelled: take out what it had brought, once.
+        SharedPreferences gp = getContext().getSharedPreferences("google-photos", Context.MODE_PRIVATE);
+        if (gp.contains("seen") || gp.contains("album")) {
+            Photos.removeAll(getContext());
+            gp.edit().clear().apply();
+        }
         if (tvInputs != null) tvInputs.registerCallback(inputCallback, handler);
         handler.postDelayed(tick, 15_000);
         checkNotices();
@@ -470,6 +591,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         handler.removeCallbacks(reloadSoon);
         data.removeListener(this);
         recs.removeListener(this);
+        football.removeListener(this);
         if (tvInputs != null) tvInputs.unregisterCallback(inputCallback);
     }
 
@@ -483,6 +605,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     void reset(boolean animated) {
         wake();
         cancelReorder(!animated);
+        foot.closeWindows();       // a table, the calendar or the search open on top of the games goes away with Home
         zone = Z_SHELF;
         shelfIndex = 0;
         sheetOpen = false;
@@ -498,7 +621,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             pickIndex = 0;
             updatePicks();
         }
-        if (tab != 0) selectTab(0);
+        if (tab != homeTab()) selectTab(homeTab());
         retarget(!animated);
         motionDirty = true;
     }
@@ -507,10 +630,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void setLightButtons(List<HomeApps.Item> list) {
         lightButtons.clear();
         lightButtons.addAll(list);
-        if (zone == Z_TOP && topIndex >= 3 + lightButtons.size()) {
-            topIndex = 2 + lightButtons.size();
-            if (topIndex < 3 && !picksOn()) zone = Z_SHELF;   // without the picks the tabs can't hold focus
-            else if (topIndex < 3) selectTab(topIndex);
+        if (zone == Z_TOP && topIndex >= tabCount + lightButtons.size()) {
+            topIndex = tabCount - 1 + lightButtons.size();
+            if (topIndex < tabCount && !picksOn()) zone = Z_SHELF;   // without the picks the tabs can't hold focus
+            else if (topIndex < tabCount) selectTab(topIndex);
             retarget(true);
         }
         layoutLight();
@@ -518,12 +641,26 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     /** The tab names, made again only when the language changes (they are drawn on every frame). */
-    private static String[] tabs() {
-        if (tabsGeneration != Ui.generation) {
-            tabs = new String[] {Ui.tr("Explore"), Ui.tr("Movies"), Ui.tr("Shows")};
-            tabsGeneration = Ui.generation;
+    private String[] tabs() {
+        if (tabNames == null || tabNamesGeneration != Ui.generation) {
+            tabNames = new String[tabCount];
+            for (int i = 0; i < tabCount; i++) tabNames[i] = tabName(tabIds[i]);
+            tabNamesGeneration = Ui.generation;
         }
-        return tabs;
+        return tabNames;
+    }
+
+    private String[] tabNames;
+    private int tabNamesGeneration = -1;
+
+    /** A tab's name in the current language (also what Settings > Home Settings > Tabs lists). */
+    static String tabName(String id) {
+        switch (id) {
+            case "futebol": return "Futebol";
+            case "explorar": return Ui.tr("Explore");
+            case "filmes": return Ui.tr("Movies");
+            default: return Ui.tr("Shows");
+        }
     }
 
     @Override public void onData() {
@@ -533,6 +670,173 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         layoutStatus();
         heroDirty = statusDirty = drawerDirty = true;
         platter.invalidate();
+    }
+
+    /** Opens live TV (the antenna or the Claro input) and, if config.properties knows the channel's number, types it. */
+    private boolean openTv(HomeApps.Item it, String channel, String numbers, boolean tuner) {
+        RectF r = footArea;
+        boolean opened = HomeApps.open(activity, it, this, Math.round(r.centerX()), Math.round(r.centerY()), 1, 1);
+        if (!opened) return false;
+        click.open();
+        String number = Football.channelNumber(numbers, channel);
+        if (!tuner) {
+            // The Claro box is on an HDMI input: the TV's number keys never reach it. Only its own remote changes channel.
+            showToast(number.isEmpty() ? "Claro: sintonize " + channel + " no controle da Claro."
+                    : "Claro: digite " + number + " (" + channel + ") no controle da Claro.");
+        } else if (number.isEmpty()) {
+            showToast("TV ao vivo: sintonize " + channel + " (o número vai em tv_channels, no config.properties).");
+        } else {
+            typeChannel(number);
+        }
+        return true;
+    }
+
+    /**
+     * A Claro pay channel in the Claro tv+ app, which (unlike the Claro box on HDMI) the TV can tune: it has no link to a
+     * channel, so it starts fresh (on its home), its menu's "TV ao vivo" (Left, Down, OK) plays the last channel, and the
+     * channel's number is typed there, as on the box. Through the TV's own ADB; no Enter (OK opens the player's options).
+     */
+    /** Types a channel's number on Claro tv+'s player. */
+    private static void tuneClaro(Adb adb, String digits) throws java.io.IOException {
+        StringBuilder keys = new StringBuilder("input keyevent");
+        for (char d : digits.toCharArray()) keys.append(' ').append(7 + (d - '0'));    // KEYCODE_0 is 7
+        adb.shell(keys.toString());
+    }
+
+    /** The channel and its program now in Claro tv+'s bar ("PREMIERE 4 HD, 724 | Mirassol x Athletico-PR - Ao Vivo"). */
+    private static String claroBar(Adb adb) throws java.io.IOException {
+        String xml = adb.shell("rm -f /data/local/tmp/fmtv-ui.xml; uiautomator dump /data/local/tmp/fmtv-ui.xml >/dev/null 2>&1; "
+                + "grep -o -e 'content-desc=\"[^\"]*, [0-9]*\"' -e 'content-desc=\"[^\"]*Agora na TV' /data/local/tmp/fmtv-ui.xml");
+        return xml.replace("content-desc=\"", "").replace("\n", " | ");
+    }
+
+    private boolean openClaroApp(final String channel, final String home, final String away) {
+        final String number = Football.channelNumber(Config.CLARO_CHANNELS, channel);
+        final String digits = number.contains(".") ? number.substring(0, number.indexOf('.')) : number;
+        showToast(digits.isEmpty() ? "Claro tv+: abrindo a TV ao vivo. Sintonize " + channel + "."
+                : "Claro tv+: abrindo " + channel + " (" + digits + ")…");
+        final Context app = activity.getApplicationContext();
+        final boolean premiere = channel.toLowerCase(java.util.Locale.ROOT).matches("premiere( clubes)?( hd)?") && !home.isEmpty();
+        // "Premiere" is a package of channels with one game each (Premiere Clubes, Premiere 2...): which one has this game
+        // comes from the TV guide online (mi.tv), asked while Claro tv+ opens, so its number is typed straight away
+        final String[] guide = {null};
+        if (premiere) {
+            new Thread(() -> {
+                String found = Football.premiereShowing(home, away);
+                AppLog.w("claro tv+: mi.tv puts " + home + " x " + away + " on " + (found.isEmpty() ? "no Premiere" : found));
+                synchronized (guide) {
+                    guide[0] = found;
+                    guide.notifyAll();
+                }
+            }, "premiere").start();
+        }
+        new Thread(() -> {
+            try (Adb adb = Adb.connect(app, 8000, null)) {
+                adb.shell("am force-stop " + Recs.CLARO_TV + "; monkey -p " + Recs.CLARO_TV + " -c android.intent.category.LEANBACK_LAUNCHER 1");
+                // Its home is ready when its rows are on screen ("Destaques"): keys sent before that are lost (a fixed wait
+                // of 6 s after the window came up was too short once). The screen's elements come from uiautomator.
+                long until = System.currentTimeMillis() + 30_000;
+                boolean ready = false;
+                while (!ready && System.currentTimeMillis() < until) {
+                    ready = adb.shell("rm -f /data/local/tmp/fmtv-ui.xml; uiautomator dump /data/local/tmp/fmtv-ui.xml >/dev/null 2>&1; grep -c 'content-desc=\"Destaques\"' /data/local/tmp/fmtv-ui.xml").trim().matches("[1-9][0-9]*");
+                    if (!ready) Thread.sleep(700);
+                }
+                if (!ready) AppLog.w("claro tv+: its home didn't show in 30 s");
+                Thread.sleep(800);
+                // One key at a time: Left opens its side menu with an animation, and keys sent together got lost in it
+                for (String key : new String[] {"21", "20", "23"}) {
+                    adb.shell("input keyevent " + key);
+                    Thread.sleep(600);
+                }
+                if (digits.matches("[0-9]{1,4}")) {
+                    Thread.sleep(5000);
+                    String direct = "";
+                    if (premiere) {
+                        synchronized (guide) {
+                            long wait = System.currentTimeMillis() + 5000;
+                            while (guide[0] == null && System.currentTimeMillis() < wait) guide.wait(500);
+                            if (guide[0] != null && !guide[0].isEmpty()) direct = Football.channelNumber(Config.CLARO_CHANNELS, guide[0]);
+                        }
+                    }
+                    tuneClaro(adb, direct.matches("[0-9]{1,4}") ? direct : digits);
+                    // Without the guide: Claro tv+'s bar (Down) shows what a channel plays now, and Up there shows the next
+                    // channel's without leaving the one playing; the Premieres are read that way (about 4 s each), and OK
+                    // tunes only the one with both clubs.
+                    if (premiere && !direct.matches("[0-9]{1,4}")) {
+                        // The bar opens once the channel plays: Down until it shows (a key sent while it loads is lost; one more
+                        // Down with the bar open would move it to the channel below, so it is read first)
+                        Thread.sleep(1500);
+                        String bar = "";
+                        for (int t = 0; t < 8; t++) {
+                            adb.shell("input keyevent 20");
+                            Thread.sleep(1000);
+                            bar = claroBar(adb);
+                            if (bar.contains("Agora na TV")) break;
+                            Thread.sleep(800);
+                            bar = claroBar(adb);      // a bar slow to open
+                            if (bar.contains("Agora na TV")) break;
+                        }
+                        boolean found = false;
+                        for (int i = 0; i < 9 && !found; i++) {
+                            if (i > 0) {
+                                Thread.sleep(700);
+                                bar = claroBar(adb);
+                            }
+                            AppLog.w("claro tv+ bar: " + bar);
+                            if (!bar.toUpperCase(java.util.Locale.ROOT).contains("PREMIERE")) break;      // past the Premieres
+                            String p = Football.plain(bar);
+                            found = p.contains(Football.clubWord(home)) && p.contains(Football.clubWord(away));
+                            if (found) {
+                                if (i > 0) {
+                                    // Reading the bar takes about 4 s and it closes by itself meanwhile: once closed, open it
+                                    // again on the channel playing, Up as many times at once, and OK tunes that one
+                                    Thread.sleep(6000);
+                                    adb.shell("input keyevent 20");
+                                    Thread.sleep(1500);
+                                    for (int u = 0; u < i; u++) {
+                                        adb.shell("input keyevent 19");
+                                        Thread.sleep(350);
+                                    }
+                                    Thread.sleep(600);
+                                    adb.shell("input keyevent 23");
+                                }
+                            } else {
+                                adb.shell("input keyevent 19");
+                            }
+                        }
+                        if (!found) AppLog.w("claro tv+: no Premiere shows " + home + " x " + away);
+                    }
+                }
+            } catch (java.io.IOException | InterruptedException e) {
+                AppLog.w("claro tv+ " + channel + ": " + e.getMessage());
+            }
+        }, "claro").start();
+        return true;
+    }
+
+    /** Types the channel number on the TV's remote through its own ADB, once live TV is up (digits only). */
+    private void typeChannel(String number) {
+        if (!number.matches("[0-9]{1,4}(\\.[0-9]{1,2})?")) return;
+        // "4.1": the TV tunes the first service of channel 4 when only 4 is typed (it has no key for the dot).
+        final String digits = number.contains(".") ? number.substring(0, number.indexOf('.')) : number;
+        final Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            try {
+                Thread.sleep(3000);
+                try (Adb adb = Adb.connect(app, 8000, null)) {
+                    StringBuilder keys = new StringBuilder("input keyevent");
+                    for (char d : digits.toCharArray()) keys.append(' ').append(7 + (d - '0'));    // KEYCODE_0 is 7
+                    keys.append(" 66");     // ENTER: tune now instead of waiting for the TV's timeout
+                    adb.shell(keys.toString());
+                }
+            } catch (java.io.IOException | InterruptedException e) {
+                AppLog.w("channel " + digits + ": " + e.getMessage());
+            }
+        }, "tune").start();
+    }
+
+    @Override public void onFootball() {
+        foot.rebuild();     // redraws the layer when it is on screen
     }
 
     @Override public void onRecs() {
@@ -558,6 +862,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         measure(tiles, width, Math.round(270 * kk));
         measure(drawerLayer, width, Math.round(600 * kk));
         measure(sheetLayer, width, height);
+        measure(tableLayer, width, height);
         measure(toastLayer, Math.round(1000 * kk), Math.round(220 * kk));
         setMeasuredDimension(width, height);
     }
@@ -576,6 +881,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         place(tiles, 0, Math.round(790 * kk));
         place(drawerLayer, 0, Math.round(470 * kk));
         sheetLayer.layout(0, 0, width, height);
+        tableLayer.layout(0, 0, width, height);
         sheetLayer.setPivotX(width / 2f);
         sheetLayer.setPivotY(height / 2f);
         place(toastLayer, (width - toastLayer.getMeasuredWidth()) / 2, 0);
@@ -629,6 +935,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lTip = Ui.text(Ui.semibold, 25 * k, L_INK);
         lTip.setTextAlign(Paint.Align.CENTER);
         lDate = Ui.text(Ui.semibold, 34 * k, L_DIM);
+        lHeadTime = Ui.numbers(Ui.light, 84 * k, L_INK);
+        lHeadTime.setLetterSpacing(-0.01f);
+        lHeadDate = Ui.text(Ui.medium, 25 * k, L_DIM);
+        lHeadDate.setLetterSpacing(0.16f);
+        lGreet = Ui.text(Ui.semibold, 23 * k, L_DIM);
+        lGreet.setLetterSpacing(0.2f);
+        lBtn = Ui.text(Ui.medium, 22 * k, L_INK);
         lClock = Ui.numbers(Ui.light, 200 * k, L_INK);
         lClock.setLetterSpacing(-0.01f);
         lWeather = Ui.text(Ui.medium, 34 * k, L_DIM);
@@ -693,6 +1006,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean topMoving = step(topFocus, dt), cardsMoving = step(cardFocus, dt);
         if (topMoving) status.invalidate();
         heroMoving |= topMoving | cardsMoving;
+        if (picksOn()) heroMoving |= footTab() ? foot.step(dt) : titles.step(dt);
         boolean drawerItemsMoving = step(drawerFocus, dt);
         boolean gridMoving = step(gridFocus, dt) | scroll.step(dt);
         boolean drawerMoving = drawer.step(dt);
@@ -712,10 +1026,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (heroMoving || heroDirty || heroFading) heroLayer.invalidate();
         if (drawerItemsMoving || drawerDirty || bgFading) drawerLayer.invalidate();
         if (gridMoving || gridDirty) sheetLayer.invalidate();
+        if (tableDirty) syncTable();
         if (drawerMoving || bgFading) sky.invalidate();
         if (bgFading || (drawerWasMoving && !drawerMoving)) platter.invalidate();
         drawerWasMoving = drawerMoving;
-        tilesDirty = statusDirty = heroDirty = drawerDirty = gridDirty = motionDirty = false;
+        tilesDirty = statusDirty = heroDirty = drawerDirty = gridDirty = motionDirty = tableDirty = false;
         if (updateClock()) {
             layoutStatus();
             status.invalidate();
@@ -733,6 +1048,23 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         idle = !busy;
         if (busy) Choreographer.getInstance().postFrameCallback(this);
         else Choreographer.getInstance().postFrameCallbackDelayed(this, 1000);
+    }
+
+    /** A league's table is open: its layer shows over everything, and (Android 12 and up) what is under it is blurred. */
+    private void syncTable() {
+        boolean open = footTab() && foot.tableOpen();
+        tableLayer.setVisibility(open ? VISIBLE : INVISIBLE);
+        if (open) tableLayer.invalidate();
+        if (open == tableBlurred) return;
+        tableBlurred = open;
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
+        try {
+            android.graphics.RenderEffect blur = open
+                    ? android.graphics.RenderEffect.createBlurEffect(26 * k, 26 * k, Shader.TileMode.CLAMP) : null;
+            for (View v : new View[] {sky, heroLayer, status, platter, tiles}) v.setRenderEffect(blur);
+        } catch (Throwable ignored) {
+            // no blur: the dark veil alone
+        }
     }
 
     private void wake() {
@@ -792,6 +1124,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         clockMinute = minute;
         clockText = Ui.clock(now);
         dateText = Ui.date(now);
+        headDate = dateText.replace(",", "").replace(" de ", " ").toUpperCase(Ui.locale());
         return true;
     }
 
@@ -1007,6 +1340,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lQuote.setColor(tone(L_FAINT, 0xB8FFFFFF));
         lTip.setColor(tone(L_INK, WHITE));
         lDate.setColor(tone(L_DIM, 0xFF98989D));
+        lHeadTime.setColor(tone(L_INK, WHITE));
+        lHeadDate.setColor(tone(L_DIM, 0xFF98989D));
+        lGreet.setColor(tone(L_DIM, 0xFF98989D));
         lClock.setColor(tone(L_INK, WHITE));
         lWeather.setColor(tone(L_DIM, 0xFF98989D));
         lClockQuote.setColor(tone(L_DIM, 0xFF98989D));
@@ -1282,7 +1618,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         Paint text = clock ? lClockQuote : lQuote;
         // The corner buttons' names appear in this row: the quotes fade out while one of them has focus.
         float fade = 1;
-        for (int i = 3; i < 3 + lightButtons.size() && !clock; i++) fade = Math.min(fade, 1 - Ui.clamp(topFocus[i].value));
+        for (int i = tabCount; i < tabCount + lightButtons.size() && !clock; i++) fade = Math.min(fade, 1 - Ui.clamp(topFocus[i].value));
         if (fade <= 0.01f) return;
         int textColor = text.getColor();
         text.setColor(Ui.alpha(textColor, fade));
@@ -1859,6 +2195,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (snap) heroFocus.snap(heroFocus.target);
         boolean topChanged = aim(topFocus, !sheetOpen && zone == Z_TOP ? topIndex : -1, snap);
         heroChanged |= aim(cardFocus, !sheetOpen && zone == Z_CARDS ? cardIndex : -1, snap) | topChanged;
+        if (picksOn()) heroChanged = true;      // the panels (football, titles) marks its row only while it has the focus
         statusChanged |= topChanged;
         tilesDirty |= snap || tilesChanged;
         statusDirty |= snap || statusChanged;
@@ -2199,11 +2536,25 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void back() {
         if (sheetOpen) {
             closeSheet();
+        } else if (zone == Z_FOOT && footTab() && foot.back()) {
+            heroDirty = true;
+        } else if (zone == Z_FOOT && !footTab() && titles.back()) {
+            heroDirty = true;
         } else if (zone == Z_DRAWER || zone == WIDGETS) {
             closeDrawer();
             retarget(false);
+        } else if ((zone == Z_FOOT || zone == Z_CARDS) && picksOn()) {
+            // From the middle of a list (games, films, series) up to the tabs first, not down to the shelf
+            zone = Z_TOP;
+            topIndex = tab;
+            retarget(false);
         } else if (zone != Z_SHELF) {
             zone = Z_SHELF;
+            retarget(false);
+        } else if (picksOn() || !lightButtons.isEmpty()) {
+            // From the apps shelf straight up to the tabs (Futebol, Filmes...), past the whole list
+            zone = Z_TOP;
+            topIndex = picksOn() ? tab : tabCount;
             retarget(false);
         } else {
             return;
@@ -2355,12 +2706,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (drawerItems.isEmpty()) return;
             it = drawerItems.get(drawerIndex);
             r = drawerRects[drawerIndex];
+        } else if (zone == Z_FOOT) {
+            if (footTab()) foot.activate(); else titles.activate();
+            return;
         } else if (zone == Z_TOP) {
-            if (topIndex < 3) {
+            if (topIndex < tabCount) {
                 selectTab(topIndex);
                 return;
             }
-            it = lightButtons.get(topIndex - 3);
+            it = lightButtons.get(topIndex - tabCount);
             r = topRects[topIndex];
         } else if (zone == Z_CARDS) {
             Recs.Pick p = cardIndex < cards.size() ? cards.get(cardIndex) : null;
@@ -2644,7 +2998,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             for (int i = 0; i < others.size(); i++) out.add(a11yId(GRID, i));
             return;
         }
-        for (int i = picksOn() ? 0 : 3; i < 3 + lightButtons.size(); i++) out.add(a11yId(Z_TOP, i));
+        for (int i = picksOn() ? 0 : tabCount; i < tabCount + lightButtons.size(); i++) out.add(a11yId(Z_TOP, i));
         for (int i = 0; i < Math.min(3, cards.size()); i++) out.add(a11yId(Z_CARDS, i));
         for (int i = shelfFirst; i < Math.min(shelf.size(), shelfFirst + shelfVisible); i++) out.add(a11yId(Z_SHELF, i));
         for (int i = 0; i < drawerItems.size(); i++) out.add(a11yId(Z_DRAWER, i));
@@ -2659,8 +3013,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 if (i >= others.size()) return "";
                 return label(others, i) + ", " + Ui.trf("{i} of {n}", "i", i + 1, "n", others.size());
             case Z_TOP:
-                if (i >= 3) return label(lightButtons, i - 3);
-                return Ui.trf("{name}, tab {i} of {n}", "name", tabs()[i], "i", i + 1, "n", 3);
+                if (i >= tabCount) return label(lightButtons, i - tabCount);
+                return Ui.trf("{name}, tab {i} of {n}", "name", tabs()[i], "i", i + 1, "n", tabCount);
             case Z_CARDS: return i < cards.size() ? pickText(cards.get(i)) : "";
             case Z_SHELF:
                 if (reordering && i == shelfIndex) {
@@ -2692,9 +3046,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 break;
             }
             case Z_TOP:
-                if (i >= 3 + lightButtons.size()) return false;
+                if (i >= tabCount + lightButtons.size()) return false;
                 a11yRect.set(topRects[i]);
-                dy = (i < 3 ? heroLayer : status).getTranslationY();
+                dy = (i < tabCount ? heroLayer : status).getTranslationY();
                 break;
             case Z_CARDS:
                 if (i >= Math.min(3, cards.size())) return false;
@@ -2779,10 +3133,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 widgetIndex = i;
                 break;
             case Z_TOP:
-                if (i >= 3 + lightButtons.size() || (i < 3 && !picksOn())) return;
+                if (i >= tabCount + lightButtons.size() || (i < tabCount && !picksOn())) return;
                 if (drawerOpen) closeDrawer();
                 topIndex = i;
-                if (i < 3) selectTab(i);
+                if (i < tabCount) selectTab(i);
                 break;
             case Z_CARDS:
                 if (i >= cards.size()) return;
@@ -2867,17 +3221,20 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         // Text tabs; the focus pill extends 26 px past the text (the first tab's text starts at the margin).
         float pad = 26 * k, tabTop = L_TABBAR_TOP * k, tabBottom = (L_TABBAR_TOP + L_TABBAR_H) * k;
         float x = MARGIN * k - pad;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < tabCount; i++) {
             float tw = Math.max(lTabOn.measureText(tabs()[i]), lTab.measureText(tabs()[i]));
             topRects[i].set(x, tabTop, x + tw + 2 * pad, tabBottom);
             snap(topRects[i]);
             x = topRects[i].right + 4 * k;
         }
+        // Pills: the icon and the name, as wide as their text
         float b = L_BUTTON * k, right = CONTENT_R * k, cy = L_BUTTON_CY * k;
         for (int i = lightButtons.size() - 1; i >= 0; i--) {
-            topRects[3 + i].set(right - b, cy - b / 2, right, cy + b / 2);
-            right -= b + L_BUTTON_GAP * k;
+            float w = 20 * k + 22 * k + 10 * k + lBtn.measureText(pillLabel(lightButtons.get(i))) + 20 * k;
+            topRects[tabCount + i].set(right - w, cy - b / 2, right, cy + b / 2);
+            right -= w + L_BUTTON_GAP * k;
         }
+        footArea.set(MARGIN * k, (L_CARDS_TOP - 6) * k, CONTENT_R * k, (L_PLATTER_TOP - 34) * k);
         float top = L_CARDS_TOP * k, ch = L_CARD_H * k, g = L_CARD_GAP * k, left = MARGIN * k, tall = L_TALL_W * k;
         float wide = (CONTENT_R - MARGIN) * k - 2 * tall - 2 * g;
         cardRects[0].set(left, top, left + wide, top + ch);
@@ -2894,7 +3251,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** The three cards of the current tab (Explore, Movies, Shows) and the background taken from the first one. */
     private void updateCards() {
-        List<Recs.Pick> list = recs.now(TAB_KIND[tab]);
+        List<Recs.Pick> list = new ArrayList<Recs.Pick>();   // the tabs show shelves of posters (TitlesPanel), not three cards
         if (!samePicks(list, cards)) {
             cards = list;
             cardIndex = Math.min(cardIndex, Math.max(0, list.size() - 1));
@@ -2903,7 +3260,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 retarget(false);
             }
         }
-        for (Recs.Pick p : recs.wanted()) recs.backdrop(p);   // all three tabs preloaded: switching tabs is instant
         // Picks bring their own background; without them (no TMDB key), your photo if there is one.
         boolean own = !picksOn() && Photos.on(getContext());
         Backdrop b = own ? Photos.backdrop(getContext(), ownReady) : cards.isEmpty() ? null : recs.backdrop(cards.get(0));
@@ -2920,6 +3276,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void selectTab(int index) {
         if (index == tab) return;
         tab = index;
+        showTabPanel();
         updateCards();
         heroDirty = true;
     }
@@ -2970,12 +3327,23 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (HomeData.coinCount() > 0) drawQuotes(c);
             return;
         }
-        String hello = Ui.tr("For You");
-        c.drawText(hello, MARGIN * k - Ui.leftBearing(lTitle, hello), L_TITLE_BASE * k, lTitle);
+        String hello = greeting();
+        // The greeting small and spaced in capitals, then the time large and light, a thin rule and the date (the Android TV home's header)
+        if (!hello.equals(greetSource)) {
+            greetSource = hello;
+            greetUpper = hello.toUpperCase(Ui.locale());
+        }
+        c.drawText(greetUpper, MARGIN * k - Ui.leftBearing(lGreet, greetUpper), L_GREET_BASE * k, lGreet);
+        c.drawText(clockText, MARGIN * k - Ui.leftBearing(lHeadTime, clockText), L_TIME_BASE * k, lHeadTime);
+        float ruleX = MARGIN * k + lHeadTime.measureText(clockText) + 30 * k;
+        fill.setShader(null);
+        fill.setColor(Ui.alpha(lHeadDate.getColor(), 0.5f));
+        c.drawRect(ruleX, (L_TIME_BASE - 54) * k, ruleX + 2 * k, (L_TIME_BASE - 8) * k, fill);
+        c.drawText(headDate, ruleX + 34 * k, (L_TIME_BASE - 20) * k, lHeadDate);
         // Text tabs (the selected one in bold, in the main text color); with focus on the tabs, the selected one gets
         // the white pill with a shadow and grows a little (the tvOS focus).
         float focus = Ui.clamp(topFocus[tab].value);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < tabCount; i++) {
             RectF r = topRects[i];
             if (i == tab && focus > 0.01f) {
                 float s = 1 + 0.05f * focus;
@@ -2995,6 +3363,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             Paint p = i == tab ? lTabOn : lTab;
             if (i == tab) lTabOn.setColor(blend(tone(L_INK, WHITE), L_INK, focus));   // always dark on the white pill
             c.drawText(tabs()[i], r.centerX() - p.measureText(tabs()[i]) / 2, r.centerY() + Ui.halfCap(p), p);
+        }
+        if (footTab()) {
+            foot.draw(c, k, night, footArea, zone == Z_FOOT);
+            if (HomeData.coinCount() > 0) drawQuotes(c);
+            return;
+        }
+        if (cards.isEmpty()) {
+            titles.draw(c, k, night, footArea, zone == Z_FOOT);
+            if (HomeData.coinCount() > 0) drawQuotes(c);
+            return;
         }
         int top = -1;
         for (int i = 0; i < 3; i++) if (cardFocus[i].value > 0.02f && (top < 0 || cardFocus[i].value > cardFocus[top].value)) top = i;
@@ -3098,13 +3476,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      * The round buttons (Live TV, HDMI Inputs and Settings by default): icon-only glass circles (light by day, smoked at
      * night); the focused one turns white with a dark icon (the tvOS focus) and its name appears below it.
      */
+    /** The name on a pill: short, since the pills sit side by side in the corner. */
+    private static String pillLabel(HomeApps.Item it) {
+        if ("hdmi".equals(it.symbol)) return "HDMI";
+        if ("live_tv".equals(it.symbol) && Ui.language.startsWith("pt")) return "TV";
+        if ("settings".equals(it.symbol) && Ui.language.startsWith("pt")) return "Configs.";
+        return it.label;
+    }
+
     private void drawLightButtons(Canvas c) {
         applyTone();
         for (int i = 0; i < lightButtons.size(); i++) {
             HomeApps.Item it = lightButtons.get(i);
-            RectF r = topRects[3 + i];
-            float f = Ui.clamp(topFocus[3 + i].value), s = 1 + 0.1f * f, rad = r.width() / 2 * s;
-            cell.set(r.centerX() - rad, r.centerY() - rad, r.centerX() + rad, r.centerY() + rad);
+            RectF r = topRects[tabCount + i];
+            float f = Ui.clamp(topFocus[tabCount + i].value), s = 1 + 0.06f * f, rad = r.height() / 2 * s;
+            cell.set(r.centerX() - r.width() / 2 * s, r.centerY() - rad, r.centerX() + r.width() / 2 * s, r.centerY() + rad);
             tmp.set(cell);
             tmp.offset(0, (6 + 8 * f) * k);
             shadow.setColor(Ui.alpha(0xFF000000, tone(0.1f, 0.3f) + tone(0.14f, 0.2f) * f));
@@ -3114,20 +3500,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (f > 0.01f) {
                 fill.setShader(null);
                 fill.setColor(Ui.alpha(0xFFFFFFFF, f));
-                c.drawCircle(cell.centerX(), cell.centerY(), rad, fill);
+                c.drawRoundRect(cell, rad, rad, fill);
             }
-            Symbols.draw(getContext(), c, it.symbol, cell.centerX(), cell.centerY(), 27 * k * s,
-                    blend(tone(L_INK, 0xEBFFFFFF), L_INK, f));
-            if (f > 0.01f) {
-                String label = it.label;
-                float half = lTip.measureText(label) / 2;
-                float x = Math.min(r.centerX(), CONTENT_R * k - half);
-                lTip.setAlpha(Math.round(255 * f));
-                c.drawText(label, x, r.bottom + (40 + 4 * f) * k, lTip);
-            }
+            int ink = blend(tone(L_INK, 0xEBFFFFFF), L_INK, f);
+            Symbols.draw(getContext(), c, it.symbol, cell.left + (20 + 11) * k * s, cell.centerY(), 22 * k * s, ink);
+            lBtn.setColor(ink);
+            c.drawText(pillLabel(it), cell.left + (20 + 22 + 10) * k * s, cell.centerY() + Ui.halfCap(lBtn), lBtn);
         }
         if (sleepText.isEmpty()) return;
-        float right = (lightButtons.isEmpty() ? CONTENT_R * k : topRects[3].left) - 28 * k, cy = L_BUTTON_CY * k;
+        float right = (lightButtons.isEmpty() ? CONTENT_R * k : topRects[tabCount].left) - 28 * k, cy = L_BUTTON_CY * k;
         float tw = lQuote.measureText(sleepText), size = lQuote.getTextSize();
         c.drawText(sleepText, right - tw, cy + Ui.halfCap(lQuote), lQuote);
         Symbols.draw(getContext(), c, "bedtime", right - tw - size * 0.9f, cy, size, lQuote.getColor());
@@ -3138,10 +3519,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case Z_SHELF:
                 // Up from an empty shelf too: move()'s older zones (the hero, the corner capsule) aren't drawn any more.
                 if (dy >= 0) return false;
-                if (cards.isEmpty()) {
+                if (picksOn() && footTab() && foot.hasFocusable()) {
+                    zone = Z_FOOT;
+                    foot.enter(true);
+                } else if (picksOn() && !footTab() && titles.hasFocusable()) {
+                    zone = Z_FOOT;
+                    titles.enter(true);
+                } else if (cards.isEmpty()) {
                     if (!picksOn() && lightButtons.isEmpty()) return true;   // no tabs and no buttons above
                     zone = Z_TOP;
-                    topIndex = picksOn() ? tab : 3;
+                    topIndex = picksOn() ? tab : tabCount;
                 } else {
                     zone = Z_CARDS;
                     cardIndex = nearest(cardRects, cards.size(), shelf.isEmpty() ? w / 2f : tileRects[shelfIndex].centerX());
@@ -3160,21 +3547,44 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     if (!shelf.isEmpty()) shelfIndex = nearest(tileRects, tileRects.length, cardRects[cardIndex].centerX());
                 }
                 break;
+            case Z_FOOT: {
+                if (footTab() && dx != 0 && !foot.pickerOpen() && !foot.wantsSideways()) return true;
+                int result = footTab() ? foot.move(dx, dy) : titles.move(dx, dy);
+                if (result == FootballPanel.TOP) {
+                    zone = Z_TOP;
+                    topIndex = tab;
+                } else if (result == FootballPanel.BOTTOM) {
+                    zone = Z_SHELF;
+                    if (!shelf.isEmpty()) shelfIndex = nearest(tileRects, tileRects.length, w / 2f);
+                } else if (result != FootballPanel.MOVED) {
+                    return true;
+                }
+                heroDirty = true;
+                break;
+            }
             case Z_TOP:
                 if (dx != 0) {
-                    int next = Math.max(picksOn() ? 0 : 3, Math.min(2 + lightButtons.size(), topIndex + dx));
+                    int next = Math.max(picksOn() ? 0 : tabCount, Math.min(tabCount - 1 + lightButtons.size(), topIndex + dx));
                     if (next == topIndex) return true;
                     topIndex = next;
-                    if (topIndex < 3) selectTab(topIndex);   // like Apple TV tabs: focusing a tab selects it
+                    if (topIndex < tabCount) selectTab(topIndex);   // like Apple TV tabs: focusing a tab selects it
+                } else if (dy > 0 && topIndex >= tabCount && picksOn() && tabCount > 0) {
+                    topIndex = tab;     // down from a corner button lands on the selected tab; Down again enters its content
                 } else if (dy > 0) {
-                    if (cards.isEmpty()) {
+                    if (footTab() && topIndex < tabCount && foot.hasFocusable()) {
+                        zone = Z_FOOT;
+                        foot.enter(false);
+                    } else if (!footTab() && picksOn() && topIndex < tabCount && titles.hasFocusable()) {
+                        zone = Z_FOOT;
+                        titles.enter(false);
+                    } else if (cards.isEmpty()) {
                         zone = Z_SHELF;
                     } else {
                         zone = Z_CARDS;
                         cardIndex = nearest(cardRects, cards.size(), topRects[topIndex].centerX());
                     }
-                } else if (topIndex < 3 && !lightButtons.isEmpty()) {
-                    topIndex = 3;   // up from the tabs reaches the corner buttons without walking the row
+                } else if (topIndex < tabCount && !lightButtons.isEmpty()) {
+                    topIndex = tabCount;   // up from the tabs reaches the corner buttons without walking the row
                 } else {
                     return true;
                 }
