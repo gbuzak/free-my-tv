@@ -100,11 +100,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final float L_DATE_BASE = 330, L_CLOCK_BASE = 540, L_WEATHER_BASE = 626, L_QUOTES_BASE = 694;
     private static final int L_INK = 0xFF1D1D1F, L_DIM = 0xFF6E6E73, L_FAINT = 0xFF8E8E93;
     /**
-     * The tabs: Futebol (FootballPanel), Explorar, Filmes and Séries (TitlesPanel). Which ones show, and in
+     * The tabs: Futebol and Flamengo (FootballPanel), Explorar, Filmes and Séries (TitlesPanel). Which ones show, and in
      * what order, is the person's choice (Settings > Home Settings > Tabs): tabIds holds them left to right, tabCount
      * is how many, and `tab` is the position of the selected one.
      */
-    private static final int MAX_TABS = 4;
+    private static final int MAX_TABS = 5;
     private final String[] tabIds = new String[MAX_TABS];
     private int tabCount;
 
@@ -126,7 +126,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private boolean footTab() {
         String id = tabId();
-        return "futebol".equals(id);
+        return "futebol".equals(id) || "flamengo".equals(id);
     }
 
     /** What the TitlesPanel shows for the selected tab: null = Explorar (movies and shows), "movie" or "tv". */
@@ -137,7 +137,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** Points the football and titles panels at the selected tab. */
     private void showTabPanel() {
-        if (!footTab()) titles.setKind(titlesKind());
+        if (footTab()) foot.setTeam("flamengo".equals(tabId())); else titles.setKind(titlesKind());
     }
 
     /** "Olá, Ana" in Portuguese when config.properties has user_name; "For You" otherwise. */
@@ -659,7 +659,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case "futebol": return "Futebol";
             case "explorar": return Ui.tr("Explore");
             case "filmes": return Ui.tr("Movies");
-            default: return Ui.tr("Shows");
+            case "series": return Ui.tr("Shows");
+            default: return Football.TEAM;
         }
     }
 

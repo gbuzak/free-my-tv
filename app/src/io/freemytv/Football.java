@@ -36,7 +36,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Football for the "Futebol" tab: the day's games and the channel that shows each (futnatv.net, which
+ * Football for the "Futebol" and "Flamengo" tabs: the day's games and the channel that shows each (futnatv.net, which
  * embeds its schedule as JSON in the page), and, from ESPN's public scoreboard (no key, no daily limit), the live
  * score, the minute, the scorers and each team's crest, joined to the games by kickoff time and team names. A game ESPN
  * doesn't list (a lower division, say) keeps its status guessed from the clock, with no score and no crest. Fetched only
@@ -44,6 +44,8 @@ import java.util.concurrent.Executors;
  */
 final class Football {
     static final int UPCOMING = 0, LIVE = 1, FINISHED = 2, POSTPONED = 3;
+    static final String TEAM = "Flamengo";
+    static final String FLAMENGO_LOGO = "https://a.espncdn.com/i/teamlogos/soccer/500/819.png";
     private static final TimeZone BRASILIA = TimeZone.getTimeZone("America/Sao_Paulo");
     private static final String SITE = "https://futnatv.net/";
     private static final String LEAGUE_SCORES = "https://site.api.espn.com/apis/site/v2/sports/soccer/";
@@ -72,10 +74,15 @@ final class Football {
         String minute = "";     // "67'", "Intervalo", "Pênaltis"; empty when unknown
         boolean scored;         // the score comes from ESPN, not from a guess
         String homeLogo = "", awayLogo = "";    // the crests' addresses (ESPN); empty when unknown
+        String homeId = "", awayId = "";        // the clubs' ids (ESPN); empty when unknown
         List<Goal> goals = new ArrayList<>();
         Set<String> homeWords, awayWords;       // the team names as words, for matching (made once)
         Rank homeRank, awayRank;                // the clubs' places on the card (null: none to show)
         Object rankOf;                          // the table those were read from: worked out again when it changes
+
+        boolean flamengo() {
+            return home.contains(TEAM) || away.contains(TEAM);
+        }
 
         /** A copy of what the schedule gave (not of the score): rebuild() fills in the copy, so the screen never sees a game half-reset. */
         Game copy() {
@@ -174,6 +181,7 @@ final class Football {
     private Football(Context c) {
         context = c.getApplicationContext();
         store = context.getSharedPreferences("football", Context.MODE_PRIVATE);
+        fixtures = savedFixtures();
         czechDir = new java.io.File(context.getFilesDir(), "czech-rounds");
     }
 
@@ -209,25 +217,60 @@ final class Football {
     /** The national teams' tournaments: in the picker also between editions (no game in the days fetched), so they can be set in advance. */
     private static final List<String> ALWAYS_LISTED = Arrays.asList("Eurocopa", "Copa América", "Copa Africana de Nações", "Copa do Mundo");
 
+    private static volatile Map<String, String> seen;
+
+    /**
+     * Remembers the day each new competition first showed up. One the person already turned on or off isn't new, and nothing
+     * is before the first pick: both get "-". (Not "what was there at the first look": the days are still loading then.)
+     */
+    private static synchronized void stamp(Set<String> names) {
+        Map<String, String> m = seen;
+        if (m == null) seen = m = Prefs.footballSeen();
+        Map<String, Boolean> c = choices;
+        if (c == null) choices = c = Prefs.footballChoices();
+        boolean changed = false;
+        for (String n : names) {
+            if (m.containsKey(n) || ALWAYS_LISTED.contains(n)) continue;
+            m.put(n, c.isEmpty() || c.containsKey(n) ? "-" : today());
+            changed = true;
+        }
+        if (changed) Prefs.setFootballSeen(new HashMap<>(m));
+    }
+
+    /** The day a competition first appeared ("yyyy-MM-dd"), or null when it was there before this was kept. */
+    static String firstSeen(String competition) {
+        Map<String, String> m = seen;
+        if (m == null) seen = m = Prefs.footballSeen();
+        String d = m.get(competition);
+        return d == null || d.equals("-") ? null : d;
+    }
+
+    static boolean excluded(String competition) {
+        return EXCLUDED.contains(competition);
+    }
+
     /** The competitions seen on the days fetched, A to Z. */
     List<String> competitions() {
         Set<String> set = new HashSet<>(ALWAYS_LISTED);
         for (Game g : all) set.add(g.competition);
+        set.removeAll(EXCLUDED);
+        stamp(set);
         List<String> out = new ArrayList<>(set);
         Collections.sort(out, LIST_ORDER);
         return out;
     }
 
-    /** The pickers' groups, in order: Brazil, clubs' continental cups, Europe, the rest of the Americas and the world, national teams. */
+    /** The pickers' groups, in order: Brazil, clubs' continental cups, Europe, the rest of the Americas and the world, national teams, the Czech league last. */
     static int group(String c) {
         if (c.contains("Brasileir") || c.contains("Copa do Brasil") || c.contains("Carioca") || c.contains("Paulista") || c.contains("Paraíba")) return 0;
         if (c.contains("Libertadores") || c.contains("Sul-Americana") || c.contains("Champions League") || c.contains("Europa League")
                 || c.contains("Conference League") || c.contains("Mundial de Clubes")) return 1;
+        if (c.contains("Tchec")) return 5;      // always last in the list
         if (c.contains("Nations League") || c.contains("Amistoso") || c.contains("Eliminat") || c.contains("Eurocopa") || c.contains("Copa América")
                 || c.contains("Copa Africana") || c.contains("Copa do Mundo")) return 4;
-        if (c.contains("Ingl") || c.contains("Espanh") || c.contains("Copa do Rei") || c.contains("Itali") || c.contains("Alem") || c.contains("Franc")
+        if (c.contains("Ingl") || c.contains("Espanh") || c.contains("Copa do Rei") || c.contains("Itali") || c.contains("Itáli") || c.contains("Alem") || c.contains("Franc")
                 || c.contains("Portugu") || c.contains("Neerland") || c.contains("Belg") || c.contains("Turc") || c.contains("Escoc") || c.contains("Suec")
-                || c.contains("Dinamarq") || c.contains("Noruegu") || c.contains("Suíç") || c.contains("Greg") || c.contains("Tchec")) return 2;
+                || c.contains("Dinamarq") || c.contains("Noruegu") || c.contains("Suíç") || c.contains("Greg")) return 2;
         return 3;
     }
 
@@ -277,7 +320,7 @@ final class Football {
         {"Suico", "CH"}, {"Noruegu", "NO"}, {"Tcheco", "CZ"}, {"Argentino", "AR"}, {"Uruguaio", "UY"}, {"Peruano", "PE"},
         {"Mexicano", "MX"}, {"Liga MX", "MX"}, {"MLS", "US"}, {"NWSL", "US"}, {"Saudita", "SA_AR"}, {"Chin", "CN"},
         {"Central American", "NA"}, {"AFC", "AS"}, {"Copa do Mundo", "WORLD"}, {"Messi", "WORLD"},
-        {"Copa do Rei", "ES"}, {"Copa da Alemanha", "DE"}, {"Sueco", "SE"}, {"Egíp", "EG"}, {"Egip", "EG"}, {"Liga Expansion", "MX"},
+        {"Copa do Rei", "ES"}, {"Copa da Alemanha", "DE"}, {"Copa Itália", "IT"}, {"Sueco", "SE"}, {"Egíp", "EG"}, {"Egip", "EG"}, {"Liga Expansion", "MX"},
     };
 
     /** The flag emoji of the competition's country, a globe for a continent's cup, a ball when unknown. */
@@ -315,6 +358,7 @@ final class Football {
         if (competition.equals("Eurocopa")) return "asset:federations/uefa.png";
         if (competition.equals("Copa América")) return "asset:federations/conmebol.png";
         if (competition.equals("Copa Africana de Nações")) return "asset:federations/caf.png";
+        if (competition.contains("Intercontinental")) return "asset:federations/fifa.png";   // ESPN has no logo for it
         for (Object[] row : LOGOS) {
             if (!competition.contains((String) row[0])) continue;
             int id = (Integer) row[1];
@@ -328,7 +372,7 @@ final class Football {
         {"Feminin", -1}, {"Fem.", -1}, {"sub-", -1}, {"Messi", -1}, {"Uruguaio (2", -1},
         {"Brasileirão - Série A", 85}, {"Brasileirão - Série B", 2299}, {"Copa do Brasil", 528}, {"Carioca", 2265}, {"Paulista", 2322},
         {"Inglês (2", 24}, {"Inglês (3", 25}, {"Inglês (4", 26}, {"Copa da Liga Inglesa", 41}, {"Inglês", 23},
-        {"Copa do Rei", 80}, {"Espanhol", 15}, {"Italiano (2", 99}, {"Italiano", 12}, {"Alemão (2", 97}, {"Copa da Alemanha", 2061}, {"Alemão", 10},
+        {"Copa do Rei", 80}, {"Espanhol", 15}, {"Copa Itália", 2192}, {"Italiano (2", 99}, {"Italiano", 12}, {"Alemão (2", 97}, {"Copa da Alemanha", 2061}, {"Alemão", 10},
         {"Francês", 9}, {"Português", 14}, {"Taça da Liga", 14}, {"MLS", 19}, {"NWSL", 2323}, {"Argentino", 1}, {"Uruguaio", 1592}, {"Peruano", 1813},
         {"Liga Expansion", 2306}, {"Mexicano", 22}, {"Saudita", 2488}, {"Turco", 18}, {"Neerlandês (2", 105}, {"Neerlandês", 11}, {"Belga", 6},
         {"Escocês", 45}, {"Grego", 98}, {"Russo", 106}, {"Suíço", 17}, {"Sueco", 16}, {"Chinês", 2350},
@@ -385,18 +429,40 @@ final class Football {
         return competition.startsWith("Brasileirão - Série A");
     }
 
-    /** Where a competition goes in the list: the ones named first, then the rest A to Z (by the caller). */
+    /** The Czech league: always the last competition in the Futebol tab's lists (the user's choice), ahead of everything else. */
+    static boolean isCzechLeague(String competition) {
+        return competition.contains("Tcheco");
+    }
+
+    /** Where a competition goes in the list: the ones named first, then the rest A to Z (by the caller), the Czech league always last. */
     static int order(String competition) {
+        if (competition.contains("Tcheco")) return Integer.MAX_VALUE;
         for (int i = 0; i < ORDER.length; i++) if (competition.contains(ORDER[i])) return i;
         return ORDER.length;
     }
 
     /** Whether the Futebol tab shows this competition. */
     static boolean selected(String competition) {
+        if (excluded(competition)) return false;
         Map<String, Boolean> c = choices;
         if (c == null) choices = c = Prefs.footballChoices();
         Boolean chosen = c.get(competition);
-        return chosen != null ? chosen : defaultLeague(competition);
+        if (chosen != null) return chosen;
+        // Once the person has picked on the TV, a competition they never saw is off until they turn it on in the picker
+        // (where it carries "NOVO"): the list no longer grows by itself.
+        if (!c.isEmpty() && !ALWAYS_LISTED.contains(competition)) return false;
+        return defaultLeague(competition);
+    }
+
+    /**
+     * A competition the picker has never had an explicit on/off for: its spot today came only from the regex, not from a
+     * choice made on the TV. The picker tags it "NOVO" until the person opens it and flips anything (which, like every
+     * toggle there, saves an explicit choice for everything on screen, this one included).
+     */
+    static boolean undecided(String competition) {
+        Map<String, Boolean> c = choices;
+        if (c == null) choices = c = Prefs.footballChoices();
+        return !c.containsKey(competition) && !ALWAYS_LISTED.contains(competition);
     }
 
     private static volatile Map<String, Boolean> choices;
@@ -479,6 +545,7 @@ final class Football {
                     AppLog.w("football: " + e.getMessage());
                 }
                 if (todayAt != 0 && (scores || week || past)) scoresNow(week || past || cold);
+                loadFixtures();
                 notifyListeners();
             } finally {
                 if (run == runs) {
@@ -586,6 +653,7 @@ final class Football {
             g.broadcast = cleanBroadcast(r.optString("broadcast", "").trim());
             g.youtubeUrl = r.optString("youtubeUrl", "");
             g.start = parseStart(key, g.time);
+            g.broadcast = fixBroadcast(g.date, g.home, g.away, g.broadcast);
             if (g.start == 0 || g.home.isEmpty()) continue;
             if (g.competition.contains("Carioca") && g.competition.contains("4")) continue;    // the fourth division isn't shown
             list.add(g);
@@ -593,6 +661,24 @@ final class Football {
         synchronized (byDate) {
             byDate.put(key, list);
         }
+    }
+
+    /**
+     * Games whose channel futnatv gets wrong or leaves out (checked by hand, one game each): date, home, away as the app shows
+     * them (futnatv's names, or ESPN's for a game futnatv doesn't list), and the channel that shows it. Remove an entry once
+     * futnatv is right.
+     */
+    private static final String[][] BROADCAST_FIXES = {
+            {"2026-12-05", "Bayer Leverkusen", "B. M'gladbach", "YouTube (SportyNet)"},
+            {"2026-12-05", "Manchester United", "Coventry City", "YouTube (CazéTV)"},
+    };
+
+    /** The channel from futnatv, or the one BROADCAST_FIXES gives for this game. */
+    static String fixBroadcast(String date, String home, String away, String broadcast) {
+        for (String[] f : BROADCAST_FIXES) {
+            if (f[0].equals(date) && f[1].equals(home) && f[2].equals(away)) return f[3];
+        }
+        return broadcast;
     }
 
     /** "2026-10-25" and "21h30" in Brasília time. */
@@ -674,7 +760,8 @@ final class Football {
             "Campeonato Neerlandês (2ª div.)", "Copa da Liga Escocesa", "Copa da Rússia", "Campeonato Uruguaio (2ª div.)",
             "AFC Champions League 2", "Campeonato Egípcio", "Campeonato Australiano",
             "Campeonato Carioca (4ª div.)", "Copa Paraná", "Liga dos Campeões da AFC 2", "Campeonato Inglês (3ª div.)",
-            "Copa da Rainha", "Campeonato Italiano (3ª div.)", "UEFA Nations League - B"));
+            "Copa da Rainha", "Campeonato Italiano (3ª div.)", "UEFA Nations League - B",
+            "Supercopa Saudita", "Supercopa Catar-Emirados Árabes"));
     /** The games of FULL_LEAGUES, by start; each fetch replaces the ones inside the days it asked for. */
     private final List<Ev> leagueEvents = new ArrayList<>();
 
@@ -699,7 +786,7 @@ final class Football {
             dayKey.setTimeZone(BRASILIA);
             for (long t = toMs; t < farTo; t += 24 * 3_600_000L) farDates.add(dayKey.format(t));
         }
-        final Map<String, Long> windowEnd = new HashMap<>();
+        final Map<String, Long> windowEnd = new HashMap<>(), windowStart = new HashMap<>();
         for (final String[] league : FULL_LEAGUES) {
             if (onlyActive && known && !active.contains(league[1])) continue;
             final boolean far = !onlyActive && nationsLeague(league[1]);
@@ -731,11 +818,22 @@ final class Football {
         // Only around a Czech game futnatv.net lists (3 h before to 4 h after its start): TheSportsDB refuses an address that
         // asks it too often, and that game is the one shown with a score.
         boolean czechGame = false;
+        // A Czech game of the last days still without its score (the app started after it): its round is read once, on a
+        // full refresh (a round that has ended is kept on disk, so asking again costs nothing)
+        final Set<Integer> czechMissing = new java.util.TreeSet<>();
+        java.util.regex.Pattern roundNumber = java.util.regex.Pattern.compile("^(\\d+)ª Rodada$");
         for (Game g : all) {
-            if (g.competition.equals(CZECH) && g.start > now - 4 * 3_600_000L && g.start < now + 3 * 3_600_000L) czechGame = true;
+            if (!g.competition.equals(CZECH)) continue;
+            if (g.start > now - 4 * 3_600_000L && g.start < now + 3 * 3_600_000L) czechGame = true;
+            java.util.regex.Matcher m = roundNumber.matcher(g.round);
+            if (!onlyActive && g.homeGoals < 0 && g.start < now - 2 * 3_600_000L && g.start >= now - 8 * 24 * 3_600_000L && m.find()) {
+                czechMissing.add(Integer.parseInt(m.group(1)));
+            }
         }
-        if (czechGame && !dbRefused()) {
-            final long czFrom = fromMs, czTo = toMs;
+        if ((czechGame || !czechMissing.isEmpty()) && !dbRefused()) {
+            // the days before yesterday too when a round is read for them (the merge below replaces the same days)
+            final long czFrom = czechMissing.isEmpty() ? fromMs : Math.min(fromMs, now - 8 * 24 * 3_600_000L), czTo = toMs;
+            windowStart.put(CZECH, czFrom);
             jobs.add(pool4.submit(new Runnable() {
                 @Override public void run() {
                     try {
@@ -744,6 +842,16 @@ final class Football {
                         ends.addAll(readDbEvents(DB + "eventsnextleague.php?id=" + CZECH_ID, CZECH));
                         Set<String> rounds = new java.util.LinkedHashSet<>();
                         for (Ev e : ends) if (e.round > 0 && !e.season.isEmpty()) rounds.add(e.season + "/" + e.round);
+                        if (!czechMissing.isEmpty()) {
+                            String season = "";
+                            for (Ev e : ends) if (!e.season.isEmpty()) season = e.season;
+                            if (season.isEmpty()) {
+                                Calendar c = Calendar.getInstance(BRASILIA);
+                                int y = c.get(Calendar.YEAR);
+                                season = c.get(Calendar.MONTH) >= Calendar.JULY ? y + "-" + (y + 1) : (y - 1) + "-" + y;
+                            }
+                            for (int r : czechMissing) rounds.add(season + "/" + r);
+                        }
                         List<Ev> all = new ArrayList<>(ends);
                         for (String r : rounds) {
                             String[] sr = r.split("/");
@@ -782,7 +890,7 @@ final class Football {
             answered = new HashMap<>(fresh);       // a league finishing late can't change what is merged now
         }
         synchronized (leagueEvents) {
-            leagueEvents.removeIf(e -> answered.containsKey(e.league) && e.start >= fromMs
+            leagueEvents.removeIf(e -> answered.containsKey(e.league) && e.start >= (windowStart.containsKey(e.league) ? windowStart.get(e.league) : fromMs)
                     && e.start < (windowEnd.containsKey(e.league) ? windowEnd.get(e.league) : toMs));
             for (List<Ev> got : answered.values()) leagueEvents.addAll(got);
             long limit = System.currentTimeMillis() - 9 * 24 * 3_600_000L;
@@ -1388,11 +1496,18 @@ final class Football {
         Long failed = searchFailedAt.get(key);
         if (searchedCrests.containsKey(key) || (failed != null && System.currentTimeMillis() - failed < 600_000L)) return true;
         try {
-            long missed = Prefs.crestMissAt(key);
+            long missed = Prefs.crestMissAt(missKey(club));
             return missed != 0 && System.currentTimeMillis() - missed < 7L * 24 * 3_600_000L;      // searched in vain, last week
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /** A miss is kept under the name searched (the alias, when there is one): a new alias searches again. */
+    private static String missKey(String club) {
+        String key = normalize(club);
+        String alias = ALIAS_MAP.get(key);
+        return alias != null ? normalize(alias) : key;
     }
 
     /** A club's crest already found (this run, or kept on disk); "" when not. Never goes to the network. */
@@ -1526,7 +1641,7 @@ final class Football {
         searchedCrests.put(key, found);
         try {
             if (!found.isEmpty()) Prefs.setFoundCrest(key, found);
-            else Prefs.setCrestMiss(key, System.currentTimeMillis());
+            else Prefs.setCrestMiss(missKey(club), System.currentTimeMillis());
         } catch (RuntimeException ignored) {
         }
         return found;
@@ -1577,6 +1692,23 @@ final class Football {
         clock.setTimeZone(BRASILIA);
         for (Ev e : events) {
             if (e.league.isEmpty() || used.contains(e) || e.start < oldest) continue;
+            // The same two teams on futnatv.net at another hour (Alavés x Espanyol: 16h there, 17h on ESPN), up to a day
+            // apart, are this game, never a second one: it takes ESPN's date and time
+            Game twin = null;
+            for (Game o : list) {
+                if (o.scored || o.homeWords == null || Math.abs(o.start - e.start) > 24 * 3_600_000L) continue;
+                if (similarity(o.homeWords, e.homeWords) + similarity(o.awayWords, e.awayWords) >= 1.5) {
+                    twin = o;
+                    break;
+                }
+            }
+            if (twin != null) {
+                twin.start = e.start;
+                twin.date = day.format(e.start);
+                twin.time = clock.format(e.start);
+                fill(twin, e);
+                continue;
+            }
             Game g = new Game();
             g.date = day.format(e.start);
             g.time = clock.format(e.start);
@@ -1592,14 +1724,45 @@ final class Football {
                 if (e.league.equals("UEFA Nations League") && division.find()) g.competition = e.league + " - " + division.group(1);
             }
             fill(g, e);
+            g.broadcast = fixBroadcast(g.date, g.home, g.away, g.broadcast);
             list.add(g);
         }
-        // A game futnatv.net lists twice (an old date nobody corrected): the copy ESPN doesn't know goes, the one it has stays
+        // A league game ESPN alone has comes without its round: the one most of its neighbors (same league, within 3 days)
+        // have, when it is clearly the most (a rescheduled game nearby, Barcelona's 23rd round in December, doesn't count)
+        java.util.regex.Pattern numbered = java.util.regex.Pattern.compile("^\\d+ª Rodada$");
+        for (Game g : list) {
+            if (!g.round.isEmpty() || hasBracket(g.competition) || nationsLeague(g.competition)) continue;
+            Map<String, Integer> votes = new HashMap<>();
+            for (Game o : list) {
+                if (o == g || !o.competition.equals(g.competition) || Math.abs(o.start - g.start) > 3 * 24 * 3_600_000L
+                        || !numbered.matcher(o.round).matches()) continue;
+                Integer n = votes.get(o.round);
+                votes.put(o.round, n == null ? 1 : n + 1);
+            }
+            String best = "";
+            int first = 0, second = 0;
+            for (Map.Entry<String, Integer> v : votes.entrySet()) {
+                if (v.getValue() > first) {
+                    second = first;
+                    first = v.getValue();
+                    best = v.getKey();
+                } else if (v.getValue() > second) {
+                    second = v.getValue();
+                }
+            }
+            if (first >= 2 * second && first > 0) g.round = best;
+        }
+        // A game futnatv.net lists twice (an old date nobody corrected): the copy ESPN doesn't know goes, the one it has stays.
+        // One still to come goes only when the copy that stays is futnatv's too (Cruz Azul x Toluca on 5/12 and 6/12), so
+        // its channels aren't lost to an ESPN-only copy.
+        long now = System.currentTimeMillis();
         for (Iterator<Game> it = list.iterator(); it.hasNext(); ) {
             Game g = it.next();
-            if (g.scored || g.homeWords == null || g.start > System.currentTimeMillis()) continue;      // only one already played
+            if (g.scored || g.homeWords == null) continue;
+            boolean ahead = g.start > now;
             for (Game o : list) {
                 if (o == g || !o.scored || o.homeWords == null || Math.abs(o.start - g.start) > 72 * 3_600_000L) continue;
+                if (ahead && o.broadcast.isEmpty()) continue;
                 if (similarity(g.homeWords, o.homeWords) + similarity(g.awayWords, o.awayWords) >= 1.5) {
                     it.remove();
                     break;
@@ -1626,6 +1789,8 @@ final class Football {
         if (g.competition.equals("Amistoso") && best.league.equals(FRIENDLY)) g.competition = best.league;
         else if (g.competition.startsWith("Eliminat") && best.league.startsWith("Eliminat")) g.competition = best.league;
         g.scored = true;
+        g.homeId = best.homeId;
+        g.awayId = best.awayId;
         g.homeLogo = best.homeLogo.isEmpty() ? portugueseCrest(g.competition, g.homeWords) : best.homeLogo;
         g.awayLogo = best.awayLogo.isEmpty() ? portugueseCrest(g.competition, g.awayWords) : best.awayLogo;
         g.status = best.state;
@@ -1662,17 +1827,351 @@ final class Football {
             @Override public int compare(Game a, Game b) { return Long.compare(a.start, b.start); }
         });
         all = list;
+        saveHistory(list);
     }
 
-    /** Women's football and the youth categories ("sub-17", "Sub 20"): never listed. */
+    /** Women's football and the youth categories ("sub-17", "Sub 20"): never listed. The World Cup is always wanted, women's included. */
     static boolean womenOrYouth(String competition) {
         String n = competition.toLowerCase(Locale.ROOT);
-        return n.contains("femin") || n.contains("women") || n.contains("nwsl") || n.matches(".*\\bfem\\b.*")
-                || n.matches(".*\\bsub[- ]?\\d+.*");
+        boolean youth = n.matches(".*\\bsub[- ]?\\d+.*");
+        if (n.contains("copa do mundo") && !youth) return false;      // the adult World Cup, men's or women's: never hidden
+        return youth || n.contains("femin") || n.contains("women") || n.contains("nwsl") || n.matches(".*\\bfem\\b.*")
+                || n.matches(".*\\bw\\b.*");
     }
 
     private static String id(Game g) {
         return g.date + "|" + g.time + "|" + g.home + "|" + g.away;
+    }
+
+    // MARK: - Flamengo's recent results (the schedule only looks back a day; the last games are kept on disk)
+
+    private static final int HISTORY = 6;
+
+    static boolean proGame(Game g) {
+        String c = g.competition.toLowerCase(Locale.ROOT);
+        return g.flamengo() && !c.contains("femin") && !c.contains("sub-") && !g.home.endsWith(" F") && !g.away.endsWith(" F");
+    }
+
+    private void saveHistory(List<Game> list) {
+        try {
+            Map<String, JSONObject> kept = new HashMap<>();
+            JSONArray old = new JSONArray(store.getString("flaHistory", "[]"));
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject o = old.getJSONObject(i);
+                kept.put(o.getString("date") + "|" + o.getString("time") + "|" + o.getString("home") + "|" + o.getString("away"), o);
+            }
+            boolean changed = false;
+            for (Game g : list) {
+                if (!proGame(g) || g.status != FINISHED || !g.scored || g.homeGoals < 0) continue;
+                String key = id(g);
+                JSONObject o = kept.get(key);
+                if (o != null && o.optInt("hg") == g.homeGoals && o.optInt("ag") == g.awayGoals) continue;
+                o = new JSONObject();
+                o.put("date", g.date).put("time", g.time).put("competition", g.competition).put("round", g.round)
+                        .put("home", g.home).put("away", g.away).put("hg", g.homeGoals).put("ag", g.awayGoals)
+                        .put("broadcast", g.broadcast).put("start", g.start).put("hl", g.homeLogo).put("al", g.awayLogo);
+                kept.put(key, o);
+                changed = true;
+            }
+            if (!changed) return;
+            List<JSONObject> sorted = new ArrayList<>(kept.values());
+            Collections.sort(sorted, new Comparator<JSONObject>() {
+                @Override public int compare(JSONObject a, JSONObject b) { return Long.compare(b.optLong("start"), a.optLong("start")); }
+            });
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < Math.min(HISTORY, sorted.size()); i++) out.put(sorted.get(i));
+            store.edit().putString("flaHistory", out.toString()).apply();
+        } catch (org.json.JSONException e) {
+            AppLog.w("football history: " + e.getMessage());
+        }
+    }
+
+    /** Flamengo's last finished games, oldest first, from earlier days too; the ones the schedule still lists are left out. */
+    /** Flamengo's coming games from ESPN's team calendar (no channel known), soonest first. */
+    List<Game> fixtures() {
+        return fixtures;
+    }
+
+    private volatile List<Game> fixtures = new ArrayList<>();
+    private volatile long fixturesAt, fixturesFailedAt;
+    private static final String[][] FLA_LEAGUES = {{"bra.1", "Brasileirão - Série A"}, {"conmebol.libertadores", "Libertadores"},
+            {"bra.copa_do_brazil", "Copa do Brasil"}, {"conmebol.recopa", "Recopa Sul-Americana"}};
+
+    private void loadFixtures() {
+        long now = System.currentTimeMillis();
+        if (now - fixturesAt < 3 * 3_600_000L || now - fixturesFailedAt < 10 * 60_000L) return;
+        List<Game> out = new ArrayList<>();
+        SimpleDateFormat day = new SimpleDateFormat("yyyy-MM-dd", Locale.US), clock = new SimpleDateFormat("HH'h'mm", Locale.US);
+        day.setTimeZone(BRASILIA);
+        clock.setTimeZone(BRASILIA);
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        boolean any = false;
+        for (String[] league : FLA_LEAGUES) {
+            try {
+                JSONArray events = new JSONObject(get("https://site.api.espn.com/apis/site/v2/sports/soccer/" + league[0]
+                        + "/teams/819/schedule?fixture=true")).optJSONArray("events");
+                any = true;
+                for (int i = 0; events != null && i < events.length(); i++) {
+                    JSONObject e = events.getJSONObject(i);
+                    JSONObject comp = e.getJSONArray("competitions").getJSONObject(0);
+                    if (!"pre".equals(comp.getJSONObject("status").getJSONObject("type").optString("state"))) continue;
+                    Game g = new Game();
+                    g.start = iso.parse(e.getString("date")).getTime();
+                    g.date = day.format(g.start);
+                    g.time = clock.format(g.start);
+                    g.competition = league[1];
+                    JSONArray teams = comp.getJSONArray("competitors");
+                    for (int t = 0; t < teams.length(); t++) {
+                        JSONObject team = teams.getJSONObject(t);
+                        JSONObject info = team.getJSONObject("team");
+                        JSONArray logos = info.optJSONArray("logos");
+                        String logo = logos != null && logos.length() > 0 ? logos.getJSONObject(0).optString("href", "") : info.optString("logo", "");
+                        if ("home".equals(team.optString("homeAway"))) {
+                            g.home = info.optString("displayName");
+                            g.homeLogo = logo;
+                        } else {
+                            g.away = info.optString("displayName");
+                            g.awayLogo = logo;
+                        }
+                    }
+                    if (g.home.isEmpty() || g.away.isEmpty()) continue;
+                    out.add(g);
+                }
+            } catch (IOException | org.json.JSONException | java.text.ParseException | RuntimeException e) {
+                AppLog.w("flamengo fixtures " + league[0] + ": " + e.getMessage());
+            }
+        }
+        if (!any) {
+            fixturesFailedAt = now;
+            return;
+        }
+        Collections.sort(out, new Comparator<Game>() {
+            @Override public int compare(Game a, Game b) { return Long.compare(a.start, b.start); }
+        });
+        fixtures = out;
+        fixturesAt = now;
+        try {      // kept, so the coming games are there from the start next time (they came in last, after the week's list)
+            JSONArray a = new JSONArray();
+            for (Game g : out) a.put(new JSONObject().put("date", g.date).put("time", g.time).put("competition", g.competition)
+                    .put("home", g.home).put("away", g.away).put("start", g.start).put("hl", g.homeLogo).put("al", g.awayLogo));
+            store.edit().putString("flaFixtures", a.toString()).apply();
+        } catch (org.json.JSONException e) {
+            AppLog.w("flamengo fixtures save: " + e.getMessage());
+        }
+    }
+
+    /** The coming games kept from the last fetch, the ones not played yet. */
+    private List<Game> savedFixtures() {
+        List<Game> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(store.getString("flaFixtures", "[]"));
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Game g = new Game();
+                g.date = o.getString("date");
+                g.time = o.getString("time");
+                g.competition = o.optString("competition");
+                g.home = o.getString("home");
+                g.away = o.getString("away");
+                g.start = o.optLong("start");
+                g.homeLogo = o.optString("hl");
+                g.awayLogo = o.optString("al");
+                if (g.start > now) out.add(g);
+            }
+        } catch (org.json.JSONException e) {
+            AppLog.w("flamengo fixtures read: " + e.getMessage());
+        }
+        return out;
+    }
+
+    // MARK: - Flamengo's seasons (ESPN's team schedule, one year at a time; a year is kept on disk once it is over)
+
+    static final int FIRST_SEASON = 2008;
+    private static final long SEASON_EVERY = 6 * 3_600_000L;
+    private static final String[][] FLA_SEASON_LEAGUES = {{"bra.1", "Brasileirão - Série A"}, {"conmebol.libertadores", "Libertadores"},
+            {"bra.copa_do_brazil", "Copa do Brasil"}, {"conmebol.sudamericana", "Sul-Americana"}, {"conmebol.recopa", "Recopa Sul-Americana"},
+            {"fifa.cwc", "Mundial de Clubes"}, {"bra.camp.carioca", "Campeonato Carioca"}};
+    private static final ExecutorService SEASONER = Executors.newSingleThreadExecutor();
+    private final Map<Integer, List<Game>> seasons = new HashMap<>();
+    private final Set<Integer> seasonBusy = new HashSet<>();
+    private SharedPreferences seasonStore;
+
+    private synchronized SharedPreferences seasonStore() {
+        if (seasonStore == null) seasonStore = context.getSharedPreferences("flaseasons", Context.MODE_PRIVATE);
+        return seasonStore;
+    }
+
+    static int thisSeason() {
+        return Calendar.getInstance(BRASILIA).get(Calendar.YEAR);
+    }
+
+    /** The year's finished games, latest first, when they are on hand (in memory or on disk); null before the year is loaded. */
+    List<Game> season(int year) {
+        synchronized (seasons) {
+            List<Game> got = seasons.get(year);
+            if (got != null) return got;
+        }
+        String raw = seasonStore().getString("d" + year, null);
+        if (raw == null) return null;
+        List<Game> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONObject(raw).getJSONArray("games");
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Game g = new Game();
+                g.date = o.getString("date");
+                g.time = o.getString("time");
+                g.competition = o.getString("competition");
+                g.home = o.getString("home");
+                g.away = o.getString("away");
+                g.homeGoals = o.getInt("hg");
+                g.awayGoals = o.getInt("ag");
+                g.start = o.getLong("start");
+                g.homeLogo = o.optString("hl");
+                g.awayLogo = o.optString("al");
+                g.status = FINISHED;
+                g.scored = true;
+                out.add(g);
+            }
+        } catch (org.json.JSONException e) {
+            AppLog.w("season " + year + ": " + e.getMessage());
+            return null;
+        }
+        synchronized (seasons) {
+            seasons.put(year, out);
+        }
+        return out;
+    }
+
+    /** Whether the year has to be fetched (never loaded; or this year's, at least {@link #SEASON_EVERY} old) and isn't being now. */
+    boolean seasonNeeded(int year) {
+        synchronized (seasons) {
+            if (seasonBusy.contains(year)) return false;
+        }
+        String raw = seasonStore().getString("d" + year, null);
+        if (raw == null) return true;
+        if (year < thisSeason()) return false;
+        try {
+            return System.currentTimeMillis() - new JSONObject(raw).optLong("at") > SEASON_EVERY;
+        } catch (org.json.JSONException e) {
+            return true;
+        }
+    }
+
+    boolean seasonBusy(int year) {
+        synchronized (seasons) {
+            return seasonBusy.contains(year);
+        }
+    }
+
+    /** Fetches the year in the background (every championship, one after the other) and calls back on the main thread; `ok` is false when none answered. */
+    void loadSeason(final int year, final Runnable done) {
+        synchronized (seasons) {
+            if (!seasonBusy.add(year)) return;
+        }
+        SEASONER.execute(new Runnable() {
+            @Override public void run() {
+                boolean ok = false, failed = false;
+                List<JSONObject> rows = new ArrayList<>();
+                SimpleDateFormat day = new SimpleDateFormat("yyyy-MM-dd", Locale.US), clock = new SimpleDateFormat("HH'h'mm", Locale.US);
+                day.setTimeZone(BRASILIA);
+                clock.setTimeZone(BRASILIA);
+                SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US);
+                iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Set<String> taken = new HashSet<>();
+                for (String[] league : FLA_SEASON_LEAGUES) {
+                    // ESPN files a game under its season, not its date (the Mundial of February 2023 is in "2022"): a year is the games
+                    // dated in it, from the season of that year and, for the championships that cross the new year, the one before.
+                    boolean crosses = !league[0].equals("bra.1") && !league[0].equals("bra.copa_do_brazil");
+                    int[] seasonsToAsk = crosses || year == 2021 ? new int[] {year, year - 1} : new int[] {year};
+                    for (int season : seasonsToAsk) {
+                    try {
+                        JSONArray events = new JSONObject(get("https://site.api.espn.com/apis/site/v2/sports/soccer/" + league[0]
+                                + "/teams/819/schedule?season=" + season)).optJSONArray("events");
+                        ok = true;
+                        for (int i = 0; events != null && i < events.length(); i++) {
+                            JSONObject comp = events.getJSONObject(i).getJSONArray("competitions").getJSONObject(0);
+                            if (!comp.getJSONObject("status").getJSONObject("type").optBoolean("completed")) continue;
+                            JSONObject row = new JSONObject();
+                            long start = iso.parse(events.getJSONObject(i).getString("date")).getTime();
+                            if (!day.format(start).startsWith(year + "-") || !taken.add(league[0] + "|" + start)) continue;
+                            row.put("date", day.format(start)).put("time", clock.format(start)).put("start", start).put("competition", league[1]);
+                            JSONArray teams = comp.getJSONArray("competitors");
+                            for (int t = 0; t < teams.length(); t++) {
+                                JSONObject team = teams.getJSONObject(t), info = team.getJSONObject("team");
+                                JSONArray logos = info.optJSONArray("logos");
+                                String logo = logos != null && logos.length() > 0 ? logos.getJSONObject(0).optString("href", "") : info.optString("logo", "");
+                                String side = "home".equals(team.optString("homeAway")) ? "h" : "a";
+                                Object score = team.opt("score");
+                                int goals = score instanceof JSONObject ? (int) ((JSONObject) score).optDouble("value", -1)
+                                        : score != null ? (int) Double.parseDouble(String.valueOf(score)) : -1;
+                                row.put(side.equals("h") ? "home" : "away", info.optString("displayName")).put(side + "g", goals).put(side + "l", logo);
+                            }
+                            if (row.has("home") && row.has("away") && row.optInt("hg", -1) >= 0 && row.optInt("ag", -1) >= 0) rows.add(row);
+                        }
+                    } catch (IOException | org.json.JSONException | java.text.ParseException | RuntimeException e) {
+                        AppLog.w("season " + year + " " + league[0] + ": " + e.getMessage());
+                        failed = true;      // a year missing a championship isn't kept: it would stay that way
+                    }
+                    }
+                }
+                if (ok && !failed) {
+                    Collections.sort(rows, new Comparator<JSONObject>() {
+                        @Override public int compare(JSONObject a, JSONObject b) { return Long.compare(b.optLong("start"), a.optLong("start")); }
+                    });
+                    try {
+                        JSONArray a = new JSONArray();
+                        for (JSONObject r : rows) a.put(r);
+                        seasonStore().edit().putString("d" + year, new JSONObject().put("at", System.currentTimeMillis()).put("games", a).toString()).apply();
+                        synchronized (seasons) {
+                            seasons.remove(year);     // read again from disk, in the same shape as the next run's
+                        }
+                    } catch (org.json.JSONException e) {
+                        AppLog.w("season " + year + ": " + e.getMessage());
+                    }
+                }
+                synchronized (seasons) {
+                    seasonBusy.remove(year);
+                }
+                main.post(done);
+            }
+        });
+    }
+
+    List<Game> history() {
+        List<Game> out = new ArrayList<>();
+        // A kept result gives way to the listed copy only once that one has its score: right after the start the week's
+        // list has the game without it (Palmeiras 1 x 1 showed as "x" until the scores came)
+        Set<String> listed = new HashSet<>();
+        for (Game g : all) if (g.homeGoals >= 0 && g.awayGoals >= 0) listed.add(id(g));
+        try {
+            JSONArray a = new JSONArray(store.getString("flaHistory", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Game g = new Game();
+                g.date = o.getString("date");
+                g.time = o.getString("time");
+                g.competition = o.optString("competition");
+                g.round = o.optString("round");
+                g.home = o.getString("home");
+                g.away = o.getString("away");
+                g.homeGoals = o.optInt("hg", -1);
+                g.awayGoals = o.optInt("ag", -1);
+                g.broadcast = cleanBroadcast(o.optString("broadcast"));
+                g.start = o.optLong("start");
+                g.homeLogo = o.optString("hl");
+                g.awayLogo = o.optString("al");
+                g.status = FINISHED;
+                g.scored = true;
+                if (!listed.contains(id(g))) out.add(g);
+            }
+        } catch (org.json.JSONException e) {
+            AppLog.w("football history: " + e.getMessage());
+        }
+        Collections.reverse(out);
+        return out;
     }
 
     // MARK: - Names: futnatv's against ESPN's
@@ -1694,7 +2193,7 @@ final class Football {
         {"auxerre", "AJ Auxerre"}, {"rennes", "Stade Rennais"}, {"le havre", "Le Havre AC"},
         {"al taawon", "Al Taawoun"}, {"copenhagen", "F.C. Kobenhavn"}, {"iberia tbilisi", "Iberia 1999"},
         {"brondby", "Brondby IF"}, {"sonderjyske", "Sonderjyske Fodbold"}, {"america mex", "America"},
-        {"salamanca", "Salamanca UDS"},
+        {"salamanca", "Salamanca UDS"}, {"jaen", "Real Jaen"}, {"sj earthquakes", "San Jose Earthquakes"},
         // national teams: futnatv's Portuguese names against ESPN's English ones
         {"azerbaijao", "Azerbaijan"}, {"bielorrussia", "Belarus"}, {"belgica", "Belgium"},
         {"bosnia e herzegovina", "Bosnia-Herzegovina"}, {"croacia", "Croatia"}, {"chipre", "Cyprus"},
@@ -2061,6 +2560,7 @@ final class Football {
         if (b.contains(" sbt ")) return new String[] {"SBT", " sbt "};
         if (b.contains(" record ")) return new String[] {"Record", " record "};
         if (b.contains(" goat ")) return new String[] {"GOAT", " goat "};
+        if (b.contains(" sportynet ")) return new String[] {"SportyNet", " sportynet "};
         return null;      // Globo, SporTV, Premiere: ge's videos already come first
     }
 
@@ -2307,11 +2807,323 @@ final class Football {
         return "";
     }
 
+    // MARK: - A club's next game in one competition (OK on a club of a table)
+
+    /** How many coming games the club's window lists. */
+    static final int NEXT_GAMES = 3;
+    private final Map<String, List<Game>> nextGames = new HashMap<>();
+    private final Map<String, Long> nextGamesAt = new HashMap<>();
+    private final Set<String> nextLoading = new java.util.HashSet<>();
+
+    /**
+     * The club's next games in that competition from ESPN's calendar of the club in that league, soonest first (empty: none
+     * left), or null while they are being fetched (`done` runs on the main thread when they arrive). Kept for half an hour.
+     */
+    List<Game> nextOf(final String league, final String teamId, final String competition, final Runnable done) {
+        final String key = league + "/" + teamId;
+        synchronized (nextGames) {
+            Long at = nextGamesAt.get(key);
+            List<Game> have = nextGames.get(key);
+            if (at != null && System.currentTimeMillis() - at < 30 * 60_000L) return have;
+            if (!nextLoading.add(key)) return have;
+            TABLE_LOADER.execute(new Runnable() {
+                @Override public void run() {
+                    List<Game> found = null;
+                    boolean ok = false;
+                    try {
+                        found = readNext(get("https://site.api.espn.com/apis/site/v2/sports/soccer/" + league + "/teams/" + teamId
+                                + "/schedule?fixture=true"), competition);
+                        ok = true;
+                    } catch (IOException | org.json.JSONException | java.text.ParseException | RuntimeException e) {
+                        AppLog.w("football next game " + key + ": " + e.getMessage());
+                    }
+                    synchronized (nextGames) {
+                        nextLoading.remove(key);
+                        if (ok) {
+                            nextGames.put(key, found);
+                            nextGamesAt.put(key, System.currentTimeMillis());
+                        }
+                    }
+                    if (done != null) main.post(done);
+                }
+            });
+            return have;
+        }
+    }
+
+    private static List<Game> readNext(String json, String competition) throws org.json.JSONException, java.text.ParseException {
+        JSONArray events = new JSONObject(json).optJSONArray("events");
+        SimpleDateFormat day = new SimpleDateFormat("yyyy-MM-dd", Locale.US), clock = new SimpleDateFormat("HH'h'mm", Locale.US);
+        day.setTimeZone(BRASILIA);
+        clock.setTimeZone(BRASILIA);
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        List<Game> out = new ArrayList<>();
+        for (int i = 0; events != null && i < events.length(); i++) {
+            JSONObject e = events.getJSONObject(i);
+            JSONObject comp = e.getJSONArray("competitions").getJSONObject(0);
+            if (!"pre".equals(comp.getJSONObject("status").getJSONObject("type").optString("state"))) continue;
+            Game g = new Game();
+            g.start = iso.parse(e.getString("date")).getTime();
+            g.date = day.format(g.start);
+            g.time = clock.format(g.start);
+            g.competition = competition;
+            JSONArray teams = comp.getJSONArray("competitors");
+            for (int t = 0; t < teams.length(); t++) {
+                JSONObject team = teams.getJSONObject(t);
+                JSONObject info = team.getJSONObject("team");
+                JSONArray logos = info.optJSONArray("logos");
+                String logo = logos != null && logos.length() > 0 ? logos.getJSONObject(0).optString("href", "") : info.optString("logo", "");
+                if ("home".equals(team.optString("homeAway"))) {
+                    g.home = info.optString("displayName");
+                    g.homeLogo = logo;
+                } else {
+                    g.away = info.optString("displayName");
+                    g.awayLogo = logo;
+                }
+            }
+            if (g.home.isEmpty() || g.away.isEmpty()) continue;
+            out.add(g);
+        }
+        Collections.sort(out, new Comparator<Game>() {
+            @Override public int compare(Game a, Game b) { return Long.compare(a.start, b.start); }
+        });
+        return new ArrayList<>(out.subList(0, Math.min(NEXT_GAMES, out.size())));
+    }
+
+    // MARK: - A league's rounds (the games of a table's competition, a round at a time)
+
+    /** A league's games around today, in rounds: ESPN numbers none, so a round is the games until a club plays again. */
+    static final class RoundSet {
+        final List<List<Game>> rounds = new ArrayList<>();
+        int current;        // the first round with a game still to play (or the last one)
+        long at;
+        String[] labels;    // "14ª Rodada" for each round, once known
+        long labelsTried;
+    }
+
+    private static String leagueId(String competition) {
+        for (String[] l : TABLE_LEAGUES) if (competition.contains(l[0])) return l[1];
+        return null;
+    }
+
+    /** One request a day (six at a time) for the days `from` to `to` from today; `ok[0]` is false when none came. */
+    private List<Ev> readDays(String league, int from, int to, boolean[] ok) {
+        List<Ev> events = new ArrayList<>();
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        try {
+            SimpleDateFormat key = new SimpleDateFormat("yyyyMMdd", Locale.US);
+            key.setTimeZone(BRASILIA);
+            List<java.util.concurrent.Future<List<Ev>>> days = new ArrayList<>();
+            long now = System.currentTimeMillis();
+            for (int d = from; d <= to; d++) {
+                final String url = LEAGUE_SCORES + league + "/scoreboard?limit=300&dates=" + key.format(now + d * 24 * 3_600_000L);
+                days.add(pool.submit(new java.util.concurrent.Callable<List<Ev>>() {
+                    @Override public List<Ev> call() throws IOException { return readScores(url); }
+                }));
+            }
+            Set<String> seen = new HashSet<>();
+            ok[0] = false;
+            for (java.util.concurrent.Future<List<Ev>> f : days) {
+                try {
+                    for (Ev e : f.get()) if (seen.add(e.start + e.homeName + e.awayName)) events.add(e);
+                    ok[0] = true;
+                } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+                    AppLog.w("football rounds " + league + ": " + e.getMessage());
+                }
+            }
+        } finally {
+            pool.shutdown();
+        }
+        return events;
+    }
+
+    private final Map<String, RoundSet> roundSets = new HashMap<>();
+    private final Set<String> roundsLoading = new HashSet<>();
+
+    /** Whether a round view makes sense: the competitions whose table comes from ESPN's standings. */
+    static boolean hasRounds(String competition) {
+        if (womenOrYouth(competition) || competition.contains("(")) return false;
+        for (String[] l : TABLE_LEAGUES) if (competition.contains(l[0])) return true;
+        return false;
+    }
+
+    RoundSet rounds(String competition) {
+        synchronized (roundSets) {
+            return roundSets.get(competition);
+        }
+    }
+
+    /** Reads 13 days back and 14 ahead of the competition (one request a day) and groups them in rounds; kept for two minutes. */
+    void loadRounds(final String competition, final Runnable done) {
+        String id = null;
+        for (String[] l : TABLE_LEAGUES) {
+            if (competition.contains(l[0])) {
+                id = l[1];
+                break;
+            }
+        }
+        if (id == null) return;
+        final String league = id;
+        synchronized (roundSets) {
+            RoundSet have = roundSets.get(competition);
+            if (have != null && System.currentTimeMillis() - have.at < 2 * 60_000L) return;
+            if (!roundsLoading.add(competition)) return;
+        }
+        TABLE_LOADER.execute(new Runnable() {
+            @Override public void run() {
+                RoundSet out = null;
+                try {
+                    boolean[] ok = new boolean[1];
+                    List<Ev> events = readDays(league, -9, 21, ok);
+                    if (ok[0]) out = groupRounds(competition, events);
+                } finally {
+                    synchronized (roundSets) {
+                        roundsLoading.remove(competition);
+                        if (out != null) roundSets.put(competition, out);
+                    }
+                    if (done != null) main.post(done);
+                }
+            }
+        });
+    }
+
+    private RoundSet groupRounds(String competition, List<Ev> events) {
+        // The clubs' names as the table writes them, so the round and the table agree
+        Map<String, String> names = new HashMap<>();
+        Table t = table(competition);
+        if (t != null) for (List<Standing> g : t.groups) for (Standing s : g) if (!s.id.isEmpty()) names.put(s.id, s.team);
+        Collections.sort(events, new Comparator<Ev>() {
+            @Override public int compare(Ev a, Ev b) { return Long.compare(a.start, b.start); }
+        });
+        SimpleDateFormat day = new SimpleDateFormat("yyyy-MM-dd", Locale.US), clock = new SimpleDateFormat("HH'h'mm", Locale.US);
+        day.setTimeZone(BRASILIA);
+        clock.setTimeZone(BRASILIA);
+        RoundSet set = new RoundSet();
+        set.at = System.currentTimeMillis();
+        List<Game> round = new ArrayList<>();
+        Set<String> clubs = new HashSet<>();
+        for (Ev e : events) {
+            if (e.state == POSTPONED) continue;
+            String h = e.homeId.isEmpty() ? e.homeName : e.homeId, a = e.awayId.isEmpty() ? e.awayName : e.awayId;
+            if (clubs.contains(h) || clubs.contains(a)) {      // a club plays again: the next round starts here
+                set.rounds.add(round);
+                round = new ArrayList<>();
+                clubs.clear();
+            }
+            clubs.add(h);
+            clubs.add(a);
+            Game g = new Game();
+            g.start = e.start;
+            g.date = day.format(e.start);
+            g.time = clock.format(e.start);
+            g.competition = competition;
+            g.home = names.containsKey(e.homeId) ? names.get(e.homeId) : e.homeName;
+            g.away = names.containsKey(e.awayId) ? names.get(e.awayId) : e.awayName;
+            g.homeLogo = e.homeLogo;
+            g.awayLogo = e.awayLogo;
+            g.status = e.state;
+            g.homeGoals = e.homeScore;
+            g.awayGoals = e.awayScore;
+            g.minute = e.minute;
+            round.add(g);
+        }
+        if (!round.isEmpty()) set.rounds.add(round);
+        rejoin(set.rounds);
+        // The window cuts the first and the last round short: leave one out when it has fewer games than the fullest round
+        int most = 0;
+        for (List<Game> r : set.rounds) most = Math.max(most, r.size());
+        if (set.rounds.size() > 2 && set.rounds.get(set.rounds.size() - 1).size() < most) set.rounds.remove(set.rounds.size() - 1);
+        // The current round (the first with a game still to play) and the ones after it; nothing before
+        int first = -1;
+        for (int i = 0; i < set.rounds.size() && first < 0; i++) {
+            for (Game g : set.rounds.get(i)) if (g.status != FINISHED) first = i;
+        }
+        if (first < 0) {        // everything read is over: the season has ended, so no round is current
+            set.rounds.clear();
+            return set;
+        }
+        set.rounds.subList(0, first).clear();
+        set.current = 0;
+        return set;
+    }
+
+    /**
+     * A game played on its own, out of its round (Rayo x Athletic on a Wednesday), makes a club "play again" too soon and
+     * cuts the next round short. So the games of a piece smaller than half a round go to the neighbouring round where
+     * neither club plays; one that fits in none is the game out of its round, and is left out.
+     */
+    private static void rejoin(List<List<Game>> rounds) {
+        int most = 0;
+        for (List<Game> r : rounds) most = Math.max(most, r.size());
+        for (int i = 0; i < rounds.size(); i++) {
+            List<Game> piece = rounds.get(i);
+            if (piece.size() * 2 >= most) continue;
+            List<Game> before = i > 0 ? rounds.get(i - 1) : null, after = i + 1 < rounds.size() ? rounds.get(i + 1) : null;
+            // The last piece may only be a round the days read cut short: with no round after it, it stays as it is
+            if (after == null) continue;
+            for (Game g : piece) {
+                if (free(after, g)) after.add(g);
+                else if (before != null && free(before, g)) before.add(g);
+            }
+            rounds.remove(i--);
+        }
+        for (List<Game> r : rounds) {
+            Collections.sort(r, new Comparator<Game>() {
+                @Override public int compare(Game a, Game b) { return Long.compare(a.start, b.start); }
+            });
+        }
+    }
+
+    /** Whether neither of the game's clubs plays in the round. */
+    private static boolean free(List<Game> round, Game g) {
+        for (Game o : round) {
+            if (o.home.equals(g.home) || o.home.equals(g.away) || o.away.equals(g.home) || o.away.equals(g.away)) return false;
+        }
+        return true;
+    }
+
+    /** A round's name: the schedule's own for the rounds it covers, and the others counted from one of those; "" when none is known. */
+    String roundLabel(String competition, RoundSet set, int idx) {
+        if (set.labels == null || set.labels.length != set.rounds.size()) {
+            long now = System.currentTimeMillis();
+            if (set.labels == null && now - set.labelsTried < 5_000L) return "";
+            set.labelsTried = now;
+            int anchor = -1, number = 0;
+            for (int i = 0; i < set.rounds.size() && anchor < 0; i++) {
+                String n = roundName(competition, set.rounds.get(i));
+                if (n.isEmpty()) continue;
+                try {
+                    number = Integer.parseInt(n.substring(0, n.indexOf('ª')).trim());
+                    anchor = i;
+                } catch (RuntimeException e) {
+                    // not a number: try the next round
+                }
+            }
+            if (anchor < 0) return "";
+            String[] l = new String[set.rounds.size()];
+            for (int i = 0; i < l.length; i++) l[i] = number + (i - anchor) >= 1 ? (number + (i - anchor)) + "ª Rodada" : "";
+            set.labels = l;
+        }
+        return idx >= 0 && idx < set.labels.length ? set.labels[idx] : "";
+    }
+
+    /** The round's number ("14ª Rodada") when the schedule names it for a game of this round; else "". */
+    String roundName(String competition, List<Game> round) {
+        for (Game g : round) {
+            for (Game o : all) {
+                if (o.competition.equals(competition) && !o.round.isEmpty() && o.round.endsWith("ª Rodada")
+                        && Math.abs(o.start - g.start) < 3 * 3_600_000L && sameClub(o.home, g.home)) return o.round;
+            }
+        }
+        return "";
+    }
+
     // MARK: - League tables (ESPN's standings; TheSportsDB for the leagues ESPN has no table for)
 
     /** One club's line in a table. */
     static final class Standing {
-        String team = "", logo = "", zone = "";
+        String team = "", logo = "", zone = "", id = "";     // id: ESPN's, for the club's calendar
         int rank, played, win, draw, loss, goalsFor, goalsAgainst, diff, points, color;   // color: ARGB of the zone's mark, 0 for none
         boolean live;       // playing now: this line already counts the game's score so far
         int pair;           // with `live`: 1, 2, 3... the same number for the two clubs of one game
@@ -2319,7 +3131,7 @@ final class Football {
         Standing copy() {
             Standing s = new Standing();
             s.pair = pair; s.live = live;
-            s.team = team; s.logo = logo; s.zone = zone;
+            s.team = team; s.logo = logo; s.zone = zone; s.id = id;
             s.rank = rank; s.played = played; s.win = win; s.draw = draw; s.loss = loss;
             s.goalsFor = goalsFor; s.goalsAgainst = goalsAgainst; s.diff = diff; s.points = points; s.color = color;
             return s;
@@ -2331,6 +3143,7 @@ final class Football {
         final List<String> names = new ArrayList<>();
         final List<List<Standing>> groups = new ArrayList<>();
         long at;
+        String league = "";     // ESPN's id of the league, when the table came from ESPN
         String stale = "";      // ESPN still serves an older edition (Euro 2024, say): its name; the table is left empty
     }
 
@@ -2397,6 +3210,7 @@ final class Football {
         long scoresAt;
     }
     private final Map<String, LiveTable> liveTables = new HashMap<>();
+    private final Map<String, Integer> playedBefore = new HashMap<>();      // a game seen live -> the home club's games in the standings then
 
     /** The table as the standings give it, plus the games playing now at their score so far (cached until either changes). */
     private Table withLive(String competition, Table source) {
@@ -2415,6 +3229,7 @@ final class Football {
             Table out = new Table();
             out.at = source.at;
             out.stale = source.stale;
+            out.league = source.league;
             out.names.addAll(source.names);
             boolean any = false;
             for (List<Standing> group : source.groups) {
@@ -2422,13 +3237,13 @@ final class Football {
                 for (Standing s : group) rows.add(s.copy());
                 boolean changed = false;
                 for (Game g : running) {
-                    Standing home = null, away = null;
-                    for (Standing s : rows) {
-                        if (home == null && sameClub(s.team, g.home)) home = s;
-                        else if (away == null && sameClub(s.team, g.away)) away = s;
-                    }
-                    if (home == null || away == null) continue;
+                    Standing home = find(rows, g.homeId, g.home), away = find(rows, g.awayId, g.away);
+                    if (home == null || away == null || home == away) continue;
                     boolean now = g.status == LIVE;
+                    String key = competition + "|" + g.home + "|" + g.away + "|" + g.date;
+                    Integer before = playedBefore.get(key);
+                    if (now && before == null) playedBefore.put(key, home.played);
+                    if (!now && before != null && home.played > before) continue;     // over, and already in the standings
                     count(home, g.homeGoals, g.awayGoals, now);
                     count(away, g.awayGoals, g.homeGoals, now);
                     if (now) home.pair = away.pair = running.indexOf(g) + 1;
@@ -2515,9 +3330,9 @@ final class Football {
         g.homeRank = g.awayRank = null;
         if (shown == null || knockout(g.round)) return;
         for (int i = 0; i < shown.groups.size() && i < source.groups.size(); i++) {
-            Standing h = find(shown.groups.get(i), g.home), a = find(shown.groups.get(i), g.away);
+            Standing h = find(shown.groups.get(i), g.homeId, g.home), a = find(shown.groups.get(i), g.awayId, g.away);
             if (h == null || a == null) continue;       // both in the same group, or it is not a game of this table
-            Standing h0 = find(source.groups.get(i), g.home), a0 = find(source.groups.get(i), g.away);
+            Standing h0 = find(source.groups.get(i), g.homeId, g.home), a0 = find(source.groups.get(i), g.awayId, g.away);
             if (h0 == null || a0 == null || h0.played < 2 || a0.played < 2) return;     // the first rounds say little
             g.homeRank = rank(h, h0.rank - h.rank);
             g.awayRank = rank(a, a0.rank - a.rank);
@@ -2525,9 +3340,30 @@ final class Football {
         }
     }
 
-    private static Standing find(List<Standing> rows, String club) {
-        for (Standing s : rows) if (sameClub(s.team, club)) return s;
-        return null;
+    /**
+     * The club's line: by ESPN's id when both have it, else by name: of the ones that match, the one with the most words in
+     * common ("Bayer Leverkusen" also matches "Bayern", "AC Milan" "Inter Milan").
+     */
+    private static Standing find(List<Standing> rows, String id, String club) {
+        if (!id.isEmpty() && !id.startsWith("db") && !rows.isEmpty() && !rows.get(0).id.isEmpty()) {
+            for (Standing s : rows) if (s.id.equals(id)) return s;
+            return null;        // not in this group
+        }
+        Set<String> words = tokens(club);
+        Standing best = null;
+        double bestShare = -1;
+        for (Standing s : rows) {
+            Set<String> team = tokens(s.team);
+            if (similarity(team, words) < 1.0) continue;
+            int common = 0;
+            for (String t : team) if (words.contains(t)) common++;
+            double share = (double) common / (team.size() + words.size() - common);
+            if (share > bestShare) {
+                best = s;
+                bestShare = share;
+            }
+        }
+        return best;
     }
 
     private static Rank rank(Standing s, int change) {
@@ -2591,6 +3427,7 @@ final class Football {
                     return gone;
                 }
                 Table t = readEspnTable(json);
+                t.league = l[1];
                 brazilianZones(l[1], t);
                 keepDivision(competition, t);
                 if (nationsLeague(competition)) {
@@ -2728,6 +3565,7 @@ final class Football {
                 JSONObject e = entries.getJSONObject(j);
                 JSONObject team = e.getJSONObject("team");
                 Standing s = new Standing();
+                s.id = team.optString("id");
                 s.team = team.optString("shortDisplayName", team.optString("displayName"));
                 if (s.team.isEmpty()) s.team = team.optString("displayName");
                 JSONArray logos = team.optJSONArray("logos");
@@ -2918,12 +3756,19 @@ final class Football {
     }
 
     private static final String[][] CUP_LEAGUES = {
-        {"Copa do Brasil", "bra.copa_do_brazil"}, {"Copa do Rei", "esp.copa_del_rey"}, {"Copa da Alemanha", "ger.dfb_pokal"},
+        {"Copa do Brasil", "bra.copa_do_brazil"}, {"Copa do Rei", "esp.copa_del_rey"}, {"Copa da Alemanha", "ger.dfb_pokal"}, {"Copa Itália", "ita.coppa_italia"},
         {"Champions League", "uefa.champions"}, {"Europa League", "uefa.europa"}, {"Conference League", "uefa.europa.conf"},
         {"Libertadores", "conmebol.libertadores"}, {"Sul-Americana", "conmebol.sudamericana"},
         {"Eurocopa", "uefa.euro"}, {"Copa América", "conmebol.america"}, {"Copa Africana", "caf.nations"},
         {"Copa da Inglaterra", "eng.fa"}, {"Copa da Liga Inglesa", "eng.league_cup"}, {"Copa Argentina", "arg.copa"},
         {"Mexicano", "mex.1"},      // a league with a table, then the Liguilla (quarterfinals to the final) of each Apertura and Clausura
+        {"Argentino", "arg.1"},     // a league with a table, then the playoffs of each Apertura and Clausura
+        {"MLS", "usa.1"},           // a league with a table, then the conferences' playoffs and the MLS Cup
+        {"Neerlandês", "ned.1"},    // a league with a table, then the playoffs for Europe's Conference League
+        {"Uruguaio", "uru.1"},      // a league with a table, then the championship playoffs
+        {"Carioca", "bra.camp.carioca"},
+        {"Paulista", "bra.camp.paulista"},
+        {"UEFA Nations League - A", "uefa.nations"},
     };
 
     /** ESPN's round slugs in the order they are played, with their names. A slug not here goes by its first game's date. */
@@ -2931,8 +3776,11 @@ final class Football {
         {"round-of-128", "64 avos de final"}, {"first-round", "Primeira fase"}, {"second-round", "Segunda fase"},
         {"third-round", "Terceira fase"}, {"fourth-round", "Quarta fase"}, {"fifth-round", "Quinta fase"},
         {"sixth-round", "Sexta fase"}, {"round-of-64", "32 avos de final"}, {"round-of-32", "16 avos de final"},
+        {"wild-card", "Wild card"}, {"round-one", "Primeira rodada"}, {"intermedio-final", "Final intermediária"},
+        {"relegation-playoffs", "Playoffs de rebaixamento"}, {"championship-playoff-semifinal", "Semifinais do campeonato"},
+        {"championship-playoff-finals", "Final do campeonato"},
         {"knockout-round-playoffs", "Playoffs"}, {"round-of-16", "Oitavas de final"}, {"quarterfinals", "Quartas de final"}, {"semifinals", "Semifinais"},
-        {"third-place", "Disputa do 3º lugar"}, {"final", "Final"}, {"finals", "Final"},
+        {"third-place", "Disputa do 3º lugar"}, {"final", "Final"}, {"finals", "Final"}, {"mls-cup", "Final da MLS"},
     };
 
     private final Map<String, Bracket> brackets = new HashMap<>();
@@ -3111,7 +3959,7 @@ final class Football {
             JSONObject e = events.getJSONObject(i);
             if (e.getJSONObject("season").optInt("year", 0) != season) continue;
             String slug = e.getJSONObject("season").optString("slug", "");
-            if (slug.isEmpty() || slug.contains("league-phase") || slug.contains("group") || slug.endsWith("-stage")) continue;     // only the knockout
+            if (slug.isEmpty() || slug.contains("league-phase") || slug.contains("group") || slug.endsWith("-stage") || slug.equals("regular-season")) continue;     // only the knockout
             if (!byRound.containsKey(slug)) byRound.put(slug, new ArrayList<JSONObject>());
             byRound.get(slug).add(e);
             long at = parseUtc(e.optString("date", ""));
@@ -3129,6 +3977,22 @@ final class Football {
         for (String slug : new ArrayList<>(byRound.keySet())) {
             int cut = slug.indexOf("---");
             if (torneo != null && cut > 0 && !slug.substring(0, cut).equals(torneo)) byRound.remove(slug);
+        }
+        // Carioca: the Taça Guanabara, then the Taça Rio, each with its own knockout: only the one that started last is shown
+        Map<String, Long> tacaStart = new HashMap<>();
+        for (String slug : byRound.keySet()) {
+            if (!slug.startsWith("taca-")) continue;
+            int cut = slug.indexOf("---");
+            String name = cut > 0 ? slug.substring(0, cut) : slug;
+            Long old = tacaStart.get(name);
+            if (old == null || firstDate.get(slug) < old) tacaStart.put(name, firstDate.get(slug));
+        }
+        String taca = null;
+        for (Map.Entry<String, Long> t : tacaStart.entrySet()) {
+            if (taca == null || t.getValue() > tacaStart.get(taca)) taca = t.getKey();
+        }
+        for (String slug : new ArrayList<>(byRound.keySet())) {
+            if (taca != null && slug.startsWith("taca-") && !slug.equals(taca) && !slug.startsWith(taca + "---")) byRound.remove(slug);
         }
         List<String> slugs = new ArrayList<>(byRound.keySet());
         final Map<String, Long> first = firstDate;

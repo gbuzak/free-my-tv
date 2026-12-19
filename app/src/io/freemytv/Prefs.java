@@ -203,6 +203,24 @@ final class Prefs {
         return out;
     }
 
+    /** The day each competition first showed up in the list ("yyyy-MM-dd"; "-" for the ones that weren't new). */
+    static java.util.Map<String, String> footballSeen() {
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        for (String p : sp().getString("footballSeen2", "").split("\n")) {
+            int i = p.indexOf('|');
+            if (i > 0) out.put(p.substring(i + 1), p.substring(0, i));
+        }
+        return out;
+    }
+
+    static void setFootballSeen(java.util.Map<String, String> seen) {
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : seen.entrySet()) {
+            sb.append(sb.length() == 0 ? "" : "\n").append(e.getValue()).append('|').append(e.getKey());
+        }
+        sp().edit().putString("footballSeen2", sb.toString()).apply();
+    }
+
     /** The Futebol tab's list: false by country and league, true all together by kickoff time. */
     static boolean footballByTime() { return sp().getBoolean("footballByTime", false); }
 
@@ -278,7 +296,7 @@ final class Prefs {
     // MARK: - Home screen tabs (Settings > Home Settings > Tabs)
 
     /** Every tab the home screen has, in the built-in order. */
-    static final String[] ALL_TABS = {"futebol", "explorar", "filmes", "series"};
+    static final String[] ALL_TABS = {"futebol", "explorar", "filmes", "series", "flamengo"};
 
     /** The tabs shown, in order: what the person picked (at least one), or all of them in the built-in order. */
     static List<String> tabs() {

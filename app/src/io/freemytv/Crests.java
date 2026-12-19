@@ -25,7 +25,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Club crests for the football tabs: each game brings the address of its teams' crests (ESPN's), downloaded once, saved
- * on disk and kept in memory at a small size (the list) or a large one.
+ * on disk and kept in memory at a small size (the list) or a large one (the Flamengo card).
  */
 final class Crests {
     private Crests() {}

@@ -25,10 +25,14 @@ import java.util.Set;
 import java.util.TimeZone;
 
 /**
- * The "Futebol" tab of the home screen: the day's games like Sofascore, grouped into live, upcoming and finished (each
- * group opens and closes with OK) and, inside each, by competition with its flag. Each game has both crests, the score,
- * the scorers with their minute and the channel that shows it; OK on a game opens the channel's app on the TV. The first
- * row opens the list of competitions to show.
+ * The "Futebol" and "Flamengo" tabs of the home screen.
+ *  - Futebol: the day's games like Sofascore, grouped into live, upcoming and finished (each group opens and closes with
+ *    OK) and, inside each, by competition with its flag. Each game has both crests, the score, the scorers with their
+ *    minute and the channel that shows it; OK on a game opens the channel's app on the TV. The first row opens the list
+ *    of competitions to show.
+ *  - Flamengo: one screen, the next game on top over the club's picture, the games after it and the results under it
+ *    (OK: where to watch, or the goals; Left: the years before), and on the right the campaign in the next game's
+ *    championship (table, knockout tie or record) and the last five results.
  * HomeView owns the focus zone and the frames; this class draws and handles the moves. Measurements are in the same
  * 1920×1080 space as HomeView (k = width / 1920).
  */
@@ -47,12 +51,12 @@ final class FootballPanel {
     /** What move() tells HomeView: the focus moved inside the panel, or tried to leave it at the top or the bottom. */
     static final int MOVED = 0, TOP = 1, BOTTOM = 2, STAY = 3;
 
-    private static final int FILTER = 0, HEADER = 1, GAME = 2, NOTE = 3, COMP = 4, SEARCH = 6, DAY = 7;
+    private static final int FILTER = 0, HEADER = 1, GAME = 2, NOTE = 3, COMP = 4, CARD = 5, SEARCH = 6, DAY = 7;
     private static final int LIVE_GROUP = 0, NEXT_GROUP = 1, DONE_GROUP = 2, TOMORROW_GROUP = 3, PAST_GROUP = 4, AHEAD_GROUP = 5;
     private static final float COMP_ROW_H = 92, BADGE = 72, DAY_H = 56, SEARCH_W = 84, SEARCH_GAP = 20, MODE_W = 270;   // a competition's row in the games list, and its flag or symbol
     /** The stars of the games playing now in a table: one color per game, none of them the zones' red or green. */
     private static final int[] PAIR_COLORS = {0xFFFF9F0A, 0xFFBF5AF2, 0xFF32ADE6, 0xFFFF2D95, 0xFFFFD60A, 0xFFA2845E};
-    private static final float FILTER_H = 56, HEADER_H = 60, GAME_H = 96, NOTE_H = 60, COMP_H = 50;
+    private static final float FILTER_H = 56, HEADER_H = 60, GAME_H = 96, NOTE_H = 60, COMP_H = 50, CARD_H = 442;
     private static final float GOAL_LINE = 28, GOAL_MAX = 30, CREST = 64, GAP = 10, WIDTH = 1760, EDGE = 14;
     private static final int RED = 0xFFFF453A, INK = 0xFF1D1D1F, DIM = 0xFF6E6E73, WHITE = 0xFFF5F5F7;
     private static final int PICK_VISIBLE = 6, CAL_VISIBLE = 4;
@@ -69,9 +73,10 @@ final class FootballPanel {
         float top, height;
 
         boolean linked;     // a competition's title with a table or a bracket behind it (its button on the right opens it)
+        int bulk;           // a day's (or group's) title with two or more competitions: 1 "Abrir tudo", 2 "Fechar tudo" on its right
 
         boolean focusable() {
-            return type == FILTER || type == HEADER || type == DAY || type == GAME || type == COMP;
+            return type == FILTER || type == HEADER || type == DAY || type == GAME || type == CARD || type == COMP;
         }
     }
 
@@ -82,7 +87,7 @@ final class FootballPanel {
     private final boolean[] collapsed = {false, false, true, false, true, true};   // live, today, finished, tomorrow, the past days, the days ahead
     /** The competitions opened or closed by hand (group + "|" + date + "|" + competition); the rest follow addComp's default. */
     private final java.util.Map<String, Boolean> compOpen = new java.util.HashMap<>();
-    private boolean onCompBtn;     // the focus is on a competition's "Tabela" or "Chaveamento" button, right of its title
+    private boolean onCompBtn;     // the focus is on the button right of a title: a competition's "Tabela" or "Chaveamento", a day's "Abrir tudo"
     private static final float COMP_BTN_W = 330;
     private final Spring scroll = new Spring(0.32f, 0.92f, 0);
     private final Spring pickScroll = new Spring(0.26f, 0.92f, 0);
@@ -99,6 +104,8 @@ final class FootballPanel {
     private final RectF box = new RectF(), pickPanel = new RectF(), pickLine = new RectF(), pickCheck = new RectF(), dst = new RectF();
     private Paint strong, name, meta, big, cross, channel, header, comp, title, goalText;
     private float paintsFor;
+    private LinearGradient artShader;
+    private boolean team;          // the Flamengo tab
     private boolean active;        // the focus is on this panel (else no row looks selected)
     private int focus;
     private float viewH = 520;     // the list's height, in 1920×1080 units
@@ -116,6 +123,8 @@ final class FootballPanel {
     private int clubFocus;                  // 0 = all, then the clubs
     /** What the results list shows and the focus walks: a String is a year's heading (history search), a Game a result under an open year. */
     private final List<Object> searchLines = new ArrayList<>();
+    private final Set<String> openSearchYears = new HashSet<>();
+    private boolean yearsTouched;       // the person opened or closed a year: the default (only the latest year open) no longer applies
 
     // Where to watch, when a game has more than one way
     private boolean choosing;
@@ -130,6 +139,12 @@ final class FootballPanel {
     private boolean table;
     private String tableComp = "";
     private int tableFocus, tableTop, tableGroup;
+    // OK on a club of a table: its next game in that competition (ESPN's calendar of the club in that league)
+    private boolean clubCard;
+    private Football.Standing clubRow;
+    private String clubLeague = "";
+    private boolean roundMode, roundOpened;     // the open window shows the round (Left and Right change it)
+    private int roundShown;
     private boolean bracketMode, bracketOpened;    // the open window is a cup's bracket: Left and Right change the round
     private int bracketRound;
     private final android.os.Handler tableTick = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -139,7 +154,12 @@ final class FootballPanel {
             Runnable redraw = new Runnable() {
                 @Override public void run() { host.redraw(); }
             };
-            if (bracketMode) football.loadBracket(tableComp, redraw); else football.loadTable(tableComp, redraw);
+            if (bracketMode) {
+                football.loadBracket(tableComp, redraw);
+            } else {
+                football.loadTable(tableComp, redraw);
+                if (roundMode) football.loadRounds(tableComp, redraw);
+            }
             // The Czech table is made once per opening (from many requests to a free source that refuses bursts); the
             // games playing now still move it, from the scores already fetched
             if (!bracketMode && Football.onOpenOnly(tableComp)) return;
@@ -153,12 +173,53 @@ final class FootballPanel {
     private final Set<String> pickSet = new HashSet<>();
     private int pickFocus;
 
+    // The Flamengo tab: the next game on top (0), then the games after it and the results, latest first
+    private final List<Football.Game> teamSeq = new ArrayList<>();
+    private int teamFocus;
+    private float teamScroll;      // units the list is scrolled
+    private String campaignAsked = "";
+    private long campaignAskedAt;      // when that table was last asked for
+    // Flamengo's calendar window (the tab is the calendar now; kept for the history's way back)
+    private boolean calendar;
+    private final List<Football.Game> cal = new ArrayList<>();
+    private int calFocus;
+
+    // Flamengo's history window (Left in the calendar): every year since 2008, each opening into its games by championship
+    private boolean hist, histSearch;
+    private static final int H_YEAR = 0, H_COMP = 1, H_GAME = 2;
+    private static final float H_YEAR_H = 72, H_COMP_H = 50, H_GAME_H = 84;
+
+    private static final class HRow {
+        int type, year, count;
+        String text = "";
+        Football.Game game;
+        float top, height;
+    }
+
+    private final List<HRow> hrows = new ArrayList<>();
+    private final Set<Integer> openYears = new HashSet<>();
+    private final Spring histScroll = new Spring(0.28f, 0.92f, 0);
+    private int hFocus;            // an index into hrows; -1 is the search button
+    private float histViewH = 420; // the list's height, in 1920×1080 units
+
     FootballPanel(Context context, Football football, Host host) {
         this.context = context;
         this.football = football;
         this.host = host;
         byTime = Prefs.footballByTime();
         Crests.listener = host::redraw;
+    }
+
+    /** Shows the Futebol (false) or the Flamengo (true) tab. */
+    void setTeam(boolean team) {
+        if (this.team == team && !rows.isEmpty()) return;
+        this.team = team;
+        picker = false;
+        calendar = false;
+        hist = false;
+        focus = 0;
+        scroll.snap(0);
+        rebuild();
     }
 
     boolean hasFocusable() {
@@ -181,6 +242,7 @@ final class FootballPanel {
 
     /** Whether the list shows this game: in the picked competitions, or (with "Meus times" on) the ones of the starred clubs. */
     private boolean shows(Football.Game g) {
+        if (Football.excluded(g.competition)) return false;
         if (!favsOn) return Football.selected(g.competition);
         String h = Football.plain(g.home), a = Football.plain(g.away);
         for (String f : favs) {
@@ -219,6 +281,16 @@ final class FootballPanel {
         Row was = focus >= 0 && focus < rows.size() ? rows.get(focus) : null;
         String wasKey = was == null ? null : was.type + "|" + was.group + "|" + (was.game == null ? was.date + was.text : was.game.date + was.game.time + was.game.home);
         rows.clear();
+        if (team) {
+            Row r = new Row();
+            r.type = CARD;
+            r.height = CARD_H;
+            rows.add(r);
+            focus = 0;
+            buildTeam();
+            host.redraw();
+            return;
+        }
         List<Football.Game> live = new ArrayList<>(), next = new ArrayList<>(), done = new ArrayList<>();
         String today = Football.today(), tomorrow = Football.tomorrow();
         List<Football.Game> later = new ArrayList<>(), before = new ArrayList<>(), ahead = new ArrayList<>();
@@ -249,10 +321,14 @@ final class FootballPanel {
         java.util.Collections.reverse(done);    // the last result first
         Row f = new Row();
         f.type = FILTER;
-        int picked = 0;
+        int picked = 0, fresh = 0;
         List<String> comps = football.competitions();
-        for (String c : comps) if (Football.selected(c)) picked++;
-        f.text = favsOn ? favs.size() + (favs.size() == 1 ? " time marcado" : " times marcados") : picked + " de " + comps.size() + " campeonatos";
+        for (String c : comps) {
+            if (Football.selected(c)) picked++;
+            if (Football.undecided(c)) fresh++;
+        }
+        f.text = favsOn ? favs.size() + (favs.size() == 1 ? " time marcado" : " times marcados")
+                : picked + " de " + comps.size() + " campeonatos" + (fresh == 0 ? "" : " · " + fresh + (fresh == 1 ? " novo, desligado" : " novos, desligados"));
         rows.add(f);
         addGroup(LIVE_GROUP, "Ao vivo", live);
         addGroup(NEXT_GROUP, "Hoje  " + shortNumbers(today), next);
@@ -275,6 +351,19 @@ final class FootballPanel {
             n.type = NOTE;
             n.text = note;
             rows.add(n);
+        }
+        // A day (or a group without days) with two or more competitions gets "Abrir tudo" or "Fechar tudo" on its right
+        for (int i = 0; i < rows.size(); i++) {
+            Row h = rows.get(i);
+            if ((h.type != HEADER && h.type != DAY) || !h.open) continue;
+            int inside = 0;
+            boolean anyOpen = false;
+            for (int j = i + 1; j < rows.size() && rows.get(j).type != HEADER && rows.get(j).type != DAY; j++) {
+                if (rows.get(j).type != COMP) continue;
+                inside++;
+                anyOpen |= rows.get(j).open;
+            }
+            h.bulk = inside < 2 ? 0 : anyOpen ? 2 : 1;
         }
         float y = 0;
         for (Row r : rows) {
@@ -319,6 +408,8 @@ final class FootballPanel {
                 if (flat) return Long.compare(a.start, b.start);
                 int o = Boolean.compare(!Football.isBrasileirao(a.competition), !Football.isBrasileirao(b.competition));
                 if (o != 0) return o;      // the Brasileirão always first
+                o = Boolean.compare(Football.isCzechLeague(a.competition), Football.isCzechLeague(b.competition));
+                if (o != 0) return o;      // the Czech league always last
                 o = Long.compare(first.get(a.competition), first.get(b.competition));
                 if (o != 0) return o;
                 o = Integer.compare(Football.order(a.competition), Football.order(b.competition));
@@ -406,6 +497,8 @@ final class FootballPanel {
                 if (flat) return Long.compare(a.start, b.start);     // the days latest first, the games of a day by the clock
                 o = Boolean.compare(!Football.isBrasileirao(a.competition), !Football.isBrasileirao(b.competition));
                 if (o != 0) return o;      // the Brasileirão first in each day
+                o = Boolean.compare(Football.isCzechLeague(a.competition), Football.isCzechLeague(b.competition));
+                if (o != 0) return o;      // the Czech league last in each day
                 o = Long.compare(first.get(a.date + "|" + a.competition), first.get(b.date + "|" + b.competition));
                 if (o != 0) return o;
                 o = Integer.compare(Football.order(a.competition), Football.order(b.competition));
@@ -482,6 +575,11 @@ final class FootballPanel {
     /** The focus arrives from the tabs (top) or from the shelf (the row nearest the bottom of what shows). */
     void enter(boolean fromBottom) {
         if (!hasFocusable()) return;
+        if (team) {      // the next game first, from the tabs or from the apps alike
+            teamFocus = firstTeamFocus();
+            host.redraw();
+            return;
+        }
         if (!fromBottom) {
             focus = firstFocusable();
         } else {
@@ -513,7 +611,8 @@ final class FootballPanel {
     private static final String[] MENU = {"Copa Libertadores", "Copa Sul-Americana", "Champions League", "Europa League", "Conference League",
             "Brasileirão - Série A", "Brasileirão - Série B", "Copa do Brasil", "Campeonato Inglês", "Campeonato Espanhol", "Campeonato Italiano",
             "Campeonato Alemão", "Campeonato Francês", "Campeonato Português", "Campeonato Neerlandês", "Campeonato Tcheco", "Campeonato Argentino", "Campeonato Mexicano",
-            "MLS", "AFC Champions League", "Eurocopa", "Copa América", "Copa Africana de Nações", "Copa do Rei", "Copa da Alemanha", "Copa da Inglaterra",
+            "Campeonato Uruguaio", "Campeonato Carioca", "Campeonato Paulista",
+            "MLS", "AFC Champions League", "Eurocopa", "Copa América", "Copa Africana de Nações", "Copa do Rei", "Copa da Alemanha", "Copa Itália", "Copa da Inglaterra",
             "UEFA Nations League - A"};
     static {
         java.util.Arrays.sort(MENU, Football.LIST_ORDER);
@@ -522,9 +621,10 @@ final class FootballPanel {
 
     /** Whether Left and Right mean something here (HomeView otherwise keeps them for itself): on the "Campeonatos" row. */
     boolean wantsSideways() {
+        if (team) return true;      // the Flamengo tab: Left opens the years before
         if (focus < 0 || focus >= rows.size()) return false;
         Row r = rows.get(focus);
-        return r.type == FILTER || r.type == COMP && r.linked;
+        return r.type == FILTER || r.type == COMP && r.linked || r.bulk > 0;
     }
 
     int move(int dx, int dy) {
@@ -544,10 +644,32 @@ final class FootballPanel {
             return MOVED;
         }
         if (searching) return moveSearch(dx, dy);
+        if (hist) return moveHistory(dx, dy);
         if (picker) return movePicker(dy);
+        if (calendar) {
+            if (dx < 0) {      // Left: the years before
+                openHistory();
+                return MOVED;
+            }
+            return moveCalendar(dy);
+        }
+        if (team) {      // the tab's own list: Up and Down go through the games, Left opens the years before
+            if (dx < 0) {
+                openHistory();
+                return MOVED;
+            }
+            if (dx != 0 || dy == 0) return STAY;
+            int next = teamFocus + dy;
+            if (next < firstTeamFocus()) return TOP;
+            if (next >= teamSeq.size()) return BOTTOM;
+            teamFocus = next;
+            marqueeT = 0;
+            host.redraw();
+            return MOVED;
+        }
         if (dx != 0) {      // on the "Campeonatos" row, Left and Right go between it, the mode button and the search button
             if (!wantsSideways()) return STAY;
-            if (rows.get(focus).type == COMP) {      // a competition's title and its table's button
+            if (rows.get(focus).type == COMP || rows.get(focus).bulk > 0) {      // a title and its button on the right
                 if (onCompBtn == dx > 0) return STAY;
                 onCompBtn = dx > 0;
                 host.redraw();
@@ -602,6 +724,7 @@ final class FootballPanel {
         boolean moving = scroll.step(dt);
         moving |= pickScroll.step(dt);
         moving |= calScroll.step(dt);
+        moving |= histScroll.step(dt);
         if (marqueeOn) {   // the focused row's channel text is longer than its room: it keeps scrolling
             marqueeT += dt;
             moving = true;
@@ -656,13 +779,17 @@ final class FootballPanel {
         }
         if (table) {
             if (onPhase && hasBothPhases()) {
-                bracketMode = phaseBtn == 1;
+                roundMode = hasRoundPhase() && phaseBtn == phases() - 1;
+                bracketMode = !roundMode && phaseBtn == 1;
                 bracketOpened = false;
+                roundOpened = false;
                 tableFocus = 0;
                 tableTop = 0;
                 tableTick.removeCallbacks(tableRefresh);
                 tableTick.post(tableRefresh);
                 host.redraw();
+            } else if (!onPhase && !bracketMode && !roundMode) {
+                openClub();
             }
             return;
         }
@@ -670,8 +797,20 @@ final class FootballPanel {
             pressSearch();
             return;
         }
+        if (hist) {
+            pressHistory();
+            return;
+        }
         if (picker) {
             togglePick();
+            return;
+        }
+        if (calendar) {
+            if (calFocus >= 0 && calFocus < cal.size()) openChannel(cal.get(calFocus));
+            return;
+        }
+        if (team) {      // where to watch the next game, a later one's channels, or a result's goals
+            if (teamFocus >= 0 && teamFocus < teamSeq.size() && teamSeq.get(teamFocus) != null) openChannel(teamSeq.get(teamFocus));
             return;
         }
         if (focus < 0 || focus >= rows.size()) return;
@@ -679,6 +818,7 @@ final class FootballPanel {
         switch (r.type) {
             case FILTER:
                 if (onSearch) {
+                    histSearch = false;
                     openSearch();
                 } else if (onTables) {
                     menu = true;
@@ -698,11 +838,19 @@ final class FootballPanel {
                 }
                 break;
             case DAY:
+                if (onCompBtn && r.bulk > 0) {
+                    openAll(r.bulk == 1);
+                    break;
+                }
                 String key = r.group + "|" + r.date;
                 if (!openDays.remove(key)) openDays.add(key);
                 rebuild();
                 break;
             case HEADER:
+                if (onCompBtn && r.bulk > 0) {
+                    openAll(r.bulk == 1);
+                    break;
+                }
                 collapsed[r.group] = r.open;
                 rebuild();
                 break;
@@ -718,12 +866,29 @@ final class FootballPanel {
                     rebuild();
                 }
                 break;
+            case CARD:
+                openCalendar();
+                break;
             default:
                 break;
         }
     }
 
+    /** Opens (or closes) every competition under the focused day or group, as if each had its OK. */
+    private void openAll(boolean open) {
+        for (int j = focus + 1; j < rows.size() && rows.get(j).type != HEADER && rows.get(j).type != DAY; j++) {
+            Row c = rows.get(j);
+            if (c.type == COMP) compOpen.put(c.group + "|" + c.date + "|" + c.text, open);
+        }
+        rebuild();
+    }
+
     boolean back() {
+        if (table && clubCard) {
+            clubCard = false;
+            host.redraw();
+            return true;
+        }
         if (table && menuReturn) {      // opened from the tables window: Back goes to it
             table = false;
             menuReturn = false;
@@ -753,20 +918,30 @@ final class FootballPanel {
             host.redraw();
             return true;
         }
+        if (hist) {
+            hist = false;
+            host.redraw();
+            return true;
+        }
+        if (calendar) {
+            calendar = false;
+            host.redraw();
+            return true;
+        }
         if (!picker) return false;
         picker = false;
         rebuild();
         return true;
     }
 
-    /** Closes every window on top of the list (table, search, menu...): the Home button. */
+    /** Closes every window on top of the list (table, calendar, search, menu...): the Home button. */
     void closeWindows() {
         for (int guard = 0; guard < 8 && pickerOpen(); guard++) if (!back()) break;
         tableTick.removeCallbacks(tableRefresh);
     }
 
     boolean pickerOpen() {
-        return menu || picker || choosing || searching || table;
+        return menu || picker || calendar || hist || choosing || searching || table;
     }
 
 
@@ -813,7 +988,10 @@ final class FootballPanel {
         tableComp = competition;
         bracketMode = !Football.hasTable(competition) && Football.hasBracket(competition);
         bracketOpened = false;
+        roundMode = false;
+        roundOpened = false;
         onPhase = false;
+        clubCard = false;
         tableGroup = 0;
         tableFocus = 0;
         tableTop = 0;
@@ -831,15 +1009,32 @@ final class FootballPanel {
     /** A group with more clubs than this goes on two sheets side by side: a league has 16 to 20, a cup group 4. */
     private static final int SPLIT_OVER = 8;
 
-    private boolean hasBothPhases() {
+    /** The window's views: the table, the cup's knockout (if it has one) and the round (for leagues ESPN tables). */
+    private boolean hasBracketPhase() {
         return Football.hasTable(tableComp) && Football.hasBracket(tableComp);
+    }
+
+    private boolean hasRoundPhase() {
+        return Football.hasTable(tableComp) && Football.hasRounds(tableComp);
+    }
+
+    private int phases() {
+        return 1 + (hasBracketPhase() ? 1 : 0) + (hasRoundPhase() ? 1 : 0);
+    }
+
+    private boolean hasBothPhases() {
+        return phases() > 1;
+    }
+
+    private int currentPhase() {
+        return roundMode ? phases() - 1 : bracketMode ? 1 : 0;
     }
 
     /** Left and Right on the phase buttons; Down goes back to the list; Up from the first club or tie reaches them. */
     private int movePhase(int dx, int dy) {
         if (onPhase) {
             if (dx != 0) {
-                int to = Math.max(0, Math.min(1, phaseBtn + (dx > 0 ? 1 : -1)));
+                int to = Math.max(0, Math.min(phases() - 1, phaseBtn + (dx > 0 ? 1 : -1)));
                 if (to == phaseBtn) return STAY;
                 phaseBtn = to;
             } else if (dy > 0) {
@@ -852,7 +1047,7 @@ final class FootballPanel {
         }
         if (dy < 0 && hasBothPhases() && tableFocus == 0) {
             onPhase = true;
-            phaseBtn = bracketMode ? 1 : 0;
+            phaseBtn = currentPhase();
             host.redraw();
             return MOVED;
         }
@@ -868,12 +1063,16 @@ final class FootballPanel {
         String first = league ? "Fase de liga" : "Fase de grupos";
         boolean serieB = Football.serieB(tableComp);       // a league with a promotion playoff after it
         boolean mexico = tableComp.contains("Mexicano");      // a league, then the Liguilla
-        String[] labels = {serieB || mexico ? "Classificação" : first, serieB ? "Playoff" : mexico ? "Liguilla" : "Mata-mata"};
+        boolean leagueThenPlayoffs = mexico || tableComp.contains("Argentino") || tableComp.contains("MLS") || tableComp.contains("Neerlandês");
+        String[] labels = new String[phases()];
+        labels[0] = !hasBracketPhase() || serieB || leagueThenPlayoffs ? "Classificação" : first;
+        if (hasBracketPhase()) labels[1] = serieB ? "Playoff" : mexico ? "Liguilla" : "Mata-mata";
+        if (hasRoundPhase()) labels[labels.length - 1] = "Rodada";
         RectF pill = pickLine;
         float h = 52 * k, gap = 12 * k;
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < labels.length; i++) {
             float w = strong.measureText(labels[i]) * 0.8f + 44 * k;
-            boolean current = (i == 1) == bracketMode;
+            boolean current = i == currentPhase();
             boolean on = onPhase && i == phaseBtn;
             pill.set(x, top, x + w, top + h);
             fill.setColor(on ? 0xFF0A84FF : current ? mix(0x330A84FF, 0x660A84FF, night) : mix(0xFFE5E5EA, 0xFF48484A, night));
@@ -887,9 +1086,11 @@ final class FootballPanel {
     }
 
     private int moveTable(int dx, int dy) {
+        if (clubCard) return STAY;
         int phase = movePhase(dx, dy);
         if (phase >= 0) return phase;
         if (bracketMode) return moveBracket(dx, dy);
+        if (roundMode) return moveRound(dx);
         Football.Table t = football.table(tableComp);
         if (t == null || t.groups.isEmpty()) return STAY;
         if (quadrants(t)) return moveQuadrants(t, dx, dy);
@@ -963,10 +1164,91 @@ final class FootballPanel {
         return MOVED;
     }
 
+    /** OK on the club in focus: its next game in this competition. */
+    private void openClub() {
+        Football.Table t = football.table(tableComp);
+        if (t == null || t.groups.isEmpty()) return;
+        List<Football.Standing> rows = t.groups.get(Math.max(0, Math.min(tableGroup, t.groups.size() - 1)));
+        if (tableFocus < 0 || tableFocus >= rows.size()) return;
+        Football.Standing s = rows.get(tableFocus);
+        if (t.league.isEmpty() || s.id.isEmpty()) {
+            host.toast("Sem calendário deste clube nesta competição.");
+            return;
+        }
+        clubRow = s;
+        clubLeague = t.league;
+        clubCard = true;
+        football.nextOf(clubLeague, s.id, tableComp, new Runnable() {
+            @Override public void run() { if (clubCard) host.redraw(); }
+        });
+        host.redraw();
+    }
+
+    /** The club's card over the table: its next games in the competition, or why there are none. */
+    private void drawClubCard(Canvas c, float k, float night, RectF panel, int ink, int dim) {
+        List<Football.Game> games = football.nextOf(clubLeague, clubRow.id, tableComp, null);
+        float w = Math.min(panel.width() - 80 * k, 1100 * k), rowH = 92 * k;
+        float h = (games == null || games.isEmpty() ? 300 : 215 + 92 * games.size()) * k;
+        RectF card = new RectF(panel.centerX() - w / 2, panel.centerY() - h / 2, panel.centerX() + w / 2, panel.centerY() + h / 2);
+        fill.setColor(0x66000000);
+        card.offset(0, 10 * k);
+        c.drawRoundRect(card, 26 * k, 26 * k, fill);
+        card.offset(0, -10 * k);
+        fill.setColor(mix(0xFFFFFFFF, 0xFF3A3A3C, night));
+        c.drawRoundRect(card, 26 * k, 26 * k, fill);
+        fill.setStyle(Paint.Style.STROKE);
+        fill.setStrokeWidth(3 * k);
+        fill.setColor(mix(0x40000000, 0x80FFFFFF, night));
+        c.drawRoundRect(card, 26 * k, 26 * k, fill);
+        fill.setStyle(Paint.Style.FILL);
+        strong.setColor(ink);
+        strong.setTextSize(30 * k);
+        c.drawText(ellipsize("Próximos jogos - " + clubRow.team, strong, w - 80 * k), card.left + 40 * k, card.top + 62 * k, strong);
+        meta.setColor(dim);
+        c.drawText(ellipsize(tableComp, meta, w - 80 * k), card.left + 40 * k, card.top + 100 * k, meta);
+        if (games == null || games.isEmpty()) {
+            String s = games == null ? "Buscando o calendário…" : "Sem jogo marcado nesta competição.";
+            c.drawText(s, card.centerX() - meta.measureText(s) / 2, card.centerY() + 30 * k, meta);
+        } else {
+            SimpleDateFormat dayFmt = new SimpleDateFormat("EEE, d MMM", Ui.locale());
+            dayFmt.setTimeZone(TimeZone.getTimeZone("America/Sao_Paulo"));
+            float mid = card.centerX() + 100 * k, nameW = 250 * k;
+            for (int i = 0; i < games.size(); i++) {
+                Football.Game g = games.get(i);
+                float cy = card.top + 150 * k + rowH * i + rowH / 2 - 10 * k;
+                if (i % 2 == 0) {
+                    fill.setColor(mix(0x0F000000, 0x14FFFFFF, night));
+                    pickLine.set(card.left + 24 * k, cy - rowH / 2 + 4 * k, card.right - 24 * k, cy + rowH / 2 - 4 * k);
+                    c.drawRoundRect(pickLine, 12 * k, 12 * k, fill);
+                }
+                strong.setTextSize(26 * k);
+                strong.setColor(ink);
+                c.drawText(dayFmt.format(new java.util.Date(g.start)), card.left + 44 * k, cy - 4 * k, strong);
+                meta.setColor(dim);
+                c.drawText(g.time, card.left + 44 * k, cy + 30 * k, meta);
+                String home = ellipsize(g.home, strong, nameW), away = ellipsize(g.away, strong, nameW);
+                float hx = mid - 40 * k, ax = mid + 40 * k;
+                c.drawText(home, hx - 52 * k - strong.measureText(home), cy + Ui.halfCap(strong), strong);
+                crest(c, hx - 24 * k, cy, 46 * k, g.homeLogo, Crests.SMALL);
+                c.drawText("x", mid - strong.measureText("x") / 2, cy + Ui.halfCap(strong), strong);
+                crest(c, ax + 24 * k, cy, 46 * k, g.awayLogo, Crests.SMALL);
+                c.drawText(away, ax + 52 * k, cy + Ui.halfCap(strong), strong);
+            }
+            strong.setTextSize(30 * k);
+        }
+        String hint = "Voltar fecha";
+        meta.setColor(dim);
+        c.drawText(hint, card.centerX() - meta.measureText(hint) / 2, card.bottom - 18 * k, meta);
+    }
+
     /** The table over the whole screen: points first, a league's clubs on two sheets side by side, the zones' colors and a mark on the clubs playing now or today. */
     private void drawTable(Canvas c, float k, float night, RectF area, int ink, int dim) {
         if (bracketMode) {
             drawBracket(c, k, night, area, ink, dim);
+            return;
+        }
+        if (roundMode) {
+            drawRound(c, k, night, area, ink, dim);
             return;
         }
         fill.setColor(0x80000000);
@@ -987,7 +1269,7 @@ final class FootballPanel {
             SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.US);
             f.setTimeZone(TimeZone.getTimeZone("America/Sao_Paulo"));
             updated = "Atualizada às " + f.format(t.at) + (tableLive() ? " · ao vivo, ★ = placar parcial (mesma cor: jogam entre si)" : "");
-            hint = (quad ? "↑ ↓ ← → clubes e grupos" : (split ? "↑ ↓ clubes · ← → folhas" : "↑ ↓ clubes") + (t.groups.size() > 1 ? " e grupos" : "")) + (hasBothPhases() ? " · ↑ fase" : "") + " · Voltar fecha";
+            hint = "OK próximo jogo · " + (quad ? "↑ ↓ ← → clubes e grupos" : (split ? "↑ ↓ clubes · ← → folhas" : "↑ ↓ clubes") + (t.groups.size() > 1 ? " e grupos" : "")) + (hasBothPhases() ? " · ↑ fase" : "") + " · Voltar fecha";
             twoLines = meta.measureText(hint) + 40 * k + meta.measureText(updated) > w - 80 * k;
         }
         float foot = (twoLines ? 134 : 100) * k;
@@ -1080,6 +1362,7 @@ final class FootballPanel {
             lx += 26 * k + meta.measureText(z) + 34 * k;
         }
         c.drawText(hint, panel.left + 40 * k, panel.bottom - (twoLines ? 50 : 16) * k, meta);
+        if (clubCard && clubRow != null) drawClubCard(c, k, night, panel, ink, dim);
     }
 
     /** One sheet of the table: the column heads, then the clubs from `from` up to `to`. Points come first, right after the club. */
@@ -1147,6 +1430,114 @@ final class FootballPanel {
         }
     }
 
+
+    private int moveRound(int dx) {
+        Football.RoundSet set = football.rounds(tableComp);
+        if (set == null || set.rounds.isEmpty() || dx == 0) return STAY;
+        int to = Math.max(0, Math.min(set.rounds.size() - 1, roundShown + (dx > 0 ? 1 : -1)));
+        if (to == roundShown) return STAY;
+        roundShown = to;
+        host.redraw();
+        return MOVED;
+    }
+
+    /** A league's round: the games (with the score once played), the current round first; Left and Right go to the one before or after. */
+    private void drawRound(Canvas c, float k, float night, RectF area, int ink, int dim) {
+        fill.setColor(0x80000000);
+        c.drawRect(0, 0, c.getWidth(), c.getHeight(), fill);
+        Football.RoundSet set = football.rounds(tableComp);
+        boolean ready = set != null && !set.rounds.isEmpty();
+        if (ready && !roundOpened) {      // the first time: the round being played
+            roundOpened = true;
+            roundShown = set.current;
+        }
+        if (ready) roundShown = Math.max(0, Math.min(roundShown, set.rounds.size() - 1));
+        List<Football.Game> games = ready ? set.rounds.get(roundShown) : null;
+        RectF panel = pickPanel, row = pickLine;
+        float w = 1300 * k;
+        float rowH = ready ? Math.min(76 * k, (980 * k - 210 * k) / Math.max(1, games.size())) : 0;
+        float h = ready ? Math.max(330 * k, 210 * k + rowH * games.size()) : 330 * k;
+        panel.set(area.centerX() - w / 2, 540 * k - h / 2, area.centerX() + w / 2, 540 * k + h / 2);
+        panel.offset(0, 10 * k);
+        fill.setColor(0x66000000);
+        c.drawRoundRect(panel, 26 * k, 26 * k, fill);
+        panel.offset(0, -10 * k);
+        fill.setColor(mix(0xFFF2F2F7, 0xFF2C2C2E, night));
+        c.drawRoundRect(panel, 26 * k, 26 * k, fill);
+        fill.setStyle(Paint.Style.STROKE);
+        fill.setStrokeWidth(3 * k);
+        fill.setColor(mix(0x40000000, 0x80FFFFFF, night));
+        c.drawRoundRect(panel, 26 * k, 26 * k, fill);
+        fill.setStyle(Paint.Style.FILL);
+        float left = panel.left + 40 * k;
+        title.setColor(ink);
+        float titleW = Math.min(title.measureText(tableComp), w - 80 * k - (hasBothPhases() ? 430 : 0) * k);
+        c.drawText(ellipsize(tableComp, title, titleW), left, panel.top + 62 * k, title);
+        drawPhaseButtons(c, k, night, left + titleW + 28 * k, panel.top + 22 * k, ink, dim);
+        meta.setColor(dim);
+        if (!ready) {
+            String s = set == null ? "Carregando a rodada…" : "Sem jogos por perto nesta competição.";
+            c.drawText(s, panel.centerX() - meta.measureText(s) / 2, panel.centerY(), meta);
+            String back = "Voltar fecha";
+            c.drawText(back, panel.centerX() - meta.measureText(back) / 2, panel.bottom - 24 * k, meta);
+            return;
+        }
+        SimpleDateFormat dayFmt = new SimpleDateFormat("EEE, d MMM", Ui.locale());
+        dayFmt.setTimeZone(TimeZone.getTimeZone("America/Sao_Paulo"));
+        SimpleDateFormat dayShort = new SimpleDateFormat("d MMM", Ui.locale());
+        dayShort.setTimeZone(TimeZone.getTimeZone("America/Sao_Paulo"));
+        String kind = roundShown == set.current ? "atual" : roundShown == set.current + 1 ? "próxima" : roundShown == set.current - 1 ? "anterior" : "";
+        String number = football.roundLabel(tableComp, set, roundShown);
+        String head = (roundShown > 0 ? "◀  " : "") + (number.isEmpty() ? "Rodada" : number) + (kind.isEmpty() ? "" : " · " + kind)
+                + (roundShown + 1 < set.rounds.size() ? "  ▶" : "");
+        // The focused row: a blue pill, so it is clear Left and Right change the round
+        float headW = strong.measureText(head);
+        if (!onPhase) {
+            fill.setColor(0xFF0A84FF);
+            row.set(left - 18 * k, panel.top + 112 * k - 38 * k, left + headW + 18 * k, panel.top + 112 * k + 16 * k);
+            c.drawRoundRect(row, 27 * k, 27 * k, fill);
+        }
+        strong.setColor(onPhase ? ink : 0xFFFFFFFF);
+        c.drawText(head, left, panel.top + 112 * k, strong);
+        strong.setColor(ink);
+        long first = games.get(0).start, last = games.get(games.size() - 1).start;
+        String span = dayShort.format(first) + (dayShort.format(first).equals(dayShort.format(last)) ? "" : " a " + dayShort.format(last));
+        c.drawText(span, panel.right - 40 * k - meta.measureText(span), panel.top + 112 * k, meta);
+        float top = panel.top + 140 * k, mid = panel.centerX() + 60 * k;
+        for (int i = 0; i < games.size(); i++) {
+            Football.Game g = games.get(i);
+            float y = top + i * rowH, cy = y + rowH / 2;
+            if (i % 2 == 0) {
+                fill.setColor(mix(0x0F000000, 0x14FFFFFF, night));
+                row.set(panel.left + 24 * k, y + 2 * k, panel.right - 24 * k, y + rowH - 2 * k);
+                c.drawRoundRect(row, 12 * k, 12 * k, fill);
+            }
+            strong.setTextSize(24 * k);
+            strong.setColor(ink);
+            c.drawText(dayFmt.format(g.start), left, cy - 2 * k, strong);
+            boolean played = g.status == Football.FINISHED || g.status == Football.LIVE;
+            String sub = g.status == Football.LIVE ? (g.minute.isEmpty() ? "Ao vivo" : g.minute) : g.status == Football.FINISHED ? "Encerrado" : g.time;
+            meta.setColor(g.status == Football.LIVE ? 0xFF0A84FF : dim);
+            c.drawText(sub, left, cy + 28 * k, meta);
+            strong.setTextSize(28 * k);
+            strong.setColor(ink);
+            String home = ellipsize(g.home, strong, 330 * k), away = ellipsize(g.away, strong, 330 * k);
+            String score = played && g.homeGoals >= 0 && g.awayGoals >= 0 ? g.homeGoals + "  ×  " + g.awayGoals : "×";
+            float half = strong.measureText("0  ×  0") / 2;     // the same width in every row, played or not
+            c.drawText(score, mid - strong.measureText(score) / 2, cy + Ui.halfCap(strong), strong);
+            crest(c, mid - half - 44 * k, cy, 44 * k, g.homeLogo, Crests.SMALL);
+            c.drawText(home, mid - half - 44 * k - 30 * k - strong.measureText(home), cy + Ui.halfCap(strong), strong);
+            crest(c, mid + half + 44 * k, cy, 44 * k, g.awayLogo, Crests.SMALL);
+            c.drawText(away, mid + half + 44 * k + 30 * k, cy + Ui.halfCap(strong), strong);
+        }
+        strong.setTextSize(30 * k);
+        meta.setColor(dim);
+        SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("America/Sao_Paulo"));
+        c.drawText("← → outras rodadas · ↑ fase · Voltar fecha", left, panel.bottom - 16 * k, meta);
+        String updated = "Atualizada às " + f.format(set.at);
+        c.drawText(updated, panel.right - 40 * k - meta.measureText(updated), panel.bottom - 16 * k, meta);
+    }
 
     private int moveBracket(int dx, int dy) {
         Football.Bracket b = football.bracket(tableComp);
@@ -1338,8 +1729,42 @@ final class FootballPanel {
         onClubs = false;
         inResults = false;
         keyFocus = 0;
+        yearsTouched = false;
+        openSearchYears.clear();
+        if (histSearch) loadAllYears();
         runSearch();
         host.redraw();
+    }
+
+    /**
+     * Flamengo's history search covers every year, not only the ones already opened: the years still missing are fetched in the
+     * background, one after the other, and the results fill in as each lands.
+     */
+    private void loadAllYears() {
+        for (int year = Football.thisSeason(); year >= Football.FIRST_SEASON; year--) {
+            if (!football.seasonNeeded(year)) continue;
+            football.loadSeason(year, new Runnable() {
+                @Override public void run() {
+                    if (!searching || !histSearch) return;
+                    boolean in = inResults;
+                    int focus = resultFocus, top = resultTop;
+                    runSearch();
+                    if (in && !searchLines.isEmpty()) {      // the person is looking at the results: keep the place
+                        inResults = true;
+                        resultFocus = Math.min(focus, searchLines.size() - 1);
+                        resultTop = Math.min(top, resultFocus);
+                    }
+                    host.redraw();
+                }
+            });
+        }
+    }
+
+    /** How many of Flamengo's years are still being fetched (for the search's note). */
+    private int yearsLoading() {
+        int n = 0;
+        for (int year = Football.thisSeason(); year >= Football.FIRST_SEASON; year--) if (football.seasonBusy(year)) n++;     // queued years count as busy too
+        return n;
     }
 
     private static char keyChar(int key) {
@@ -1355,7 +1780,8 @@ final class FootballPanel {
         if (inResults) {
             if (resultFocus >= 0 && resultFocus < searchLines.size()) {
                 Object line = searchLines.get(resultFocus);
-                if (line instanceof Football.Game) openChannel((Football.Game) line);
+                if (line instanceof String) toggleYear((String) line);
+                else openChannel((Football.Game) line);
                 host.redraw();
             }
             return;
@@ -1369,6 +1795,7 @@ final class FootballPanel {
         } else if (keyFocus == KEY_CLEAR) {
             query = "";
         }
+        yearsTouched = false;      // a new text: the latest year is the one open again
         clubFilter = "";
         runSearch();
         host.redraw();
@@ -1476,20 +1903,32 @@ final class FootballPanel {
         String q = Football.plain(query).trim();
         if (q.isEmpty()) return;
         String[] words = q.split(" ");
-        for (Football.Game g : football.games()) {
-            if (nameMatches(Football.plain(g.home), words) || nameMatches(Football.plain(g.away), words)) found.add(g);
+        if (histSearch) {       // Flamengo's years already loaded: the club, the championship or the year
+            for (int year = Football.thisSeason(); year >= Football.FIRST_SEASON; year--) {
+                List<Football.Game> list = football.season(year);
+                if (list == null) continue;
+                for (Football.Game g : list) {
+                    if (nameMatches(Football.plain(g.home + " " + g.away + " " + g.competition + " " + g.date.substring(0, Math.min(4, g.date.length()))), words)) found.add(g);
+                }
+            }
+        } else {
+            for (Football.Game g : football.games()) {
+                if (nameMatches(Football.plain(g.home), words) || nameMatches(Football.plain(g.away), words)) found.add(g);
+            }
         }
         Collections.sort(found, new Comparator<Football.Game>() {
             @Override public int compare(Football.Game a, Football.Game b) {
                 int ra = rank(a), rb = rank(b);
                 if (ra != rb) return Integer.compare(ra, rb);
-                // grouped by day, then by competition, then by kickoff
-                int d = ra == 2 ? b.date.compareTo(a.date) : a.date.compareTo(b.date);
-                if (d != 0 && ra != 0) return d;
-                d = Integer.compare(Football.order(a.competition), Football.order(b.competition));
-                if (d != 0) return d;
-                d = a.competition.compareToIgnoreCase(b.competition);
-                if (d != 0) return d;
+                if (!histSearch) {      // grouped by day, then by competition, then by kickoff
+                    int d = ra == 2 ? b.date.compareTo(a.date) : a.date.compareTo(b.date);
+                    if (d != 0 && ra != 0) return d;
+                    d = Integer.compare(Football.order(a.competition), Football.order(b.competition));
+                    if (d != 0) return d;
+                    d = a.competition.compareToIgnoreCase(b.competition);
+                    if (d != 0) return d;
+                    return ra == 2 ? Long.compare(b.start, a.start) : Long.compare(a.start, b.start);
+                }
                 return ra == 2 ? Long.compare(b.start, a.start) : Long.compare(a.start, b.start);
             }
             private int rank(Football.Game g) {
@@ -1497,7 +1936,7 @@ final class FootballPanel {
             }
         });
         narrowToClub(words);
-        while (found.size() > RESULT_MAX) found.remove(found.size() - 1);
+        while (!histSearch && found.size() > RESULT_MAX) found.remove(found.size() - 1);     // the history lists them all, a year at a time
         buildSearchLines();
     }
 
@@ -1529,25 +1968,63 @@ final class FootballPanel {
         }
     }
 
-    /** The results list: a heading each time the day or the competition changes ("Hoje  01/11  ·  Campeonato Inglês"). */
+    /** The year of a game ("2026"). */
+    private static String yearOf(Football.Game g) {
+        return g.date.substring(0, Math.min(4, g.date.length()));
+    }
+
+    /** The results list: in the history search a heading for each year, with its games under it when the year is open. */
     private void buildSearchLines() {
         searchLines.clear();
-        String last = null;
-        for (Football.Game g : found) {
-            String head = (g.status == Football.LIVE ? "Ao vivo" : dayTitle(g.date)) + "  ·  " + g.competition;
-            if (!head.equals(last)) {
-                searchLines.add(new Heading(head));
-                last = head;
+        if (!histSearch) {      // a heading each time the day or the competition changes ("Hoje  01/11  ·  Campeonato Inglês")
+            String last = null;
+            for (Football.Game g : found) {
+                String head = (g.status == Football.LIVE ? "Ao vivo" : dayTitle(g.date)) + "  ·  " + g.competition;
+                if (!head.equals(last)) {
+                    searchLines.add(new Heading(head));
+                    last = head;
+                }
+                searchLines.add(g);
             }
-            searchLines.add(g);
+            for (int i = 0; i < searchLines.size(); i++) {
+                if (!(searchLines.get(i) instanceof Heading)) {
+                    resultFocus = i;
+                    break;
+                }
+            }
+            return;
         }
-        for (int i = 0; i < searchLines.size(); i++) {
-            if (!(searchLines.get(i) instanceof Heading)) {
-                resultFocus = i;
-                break;
+        String latest = found.isEmpty() ? "" : yearOf(found.get(0));
+        String year = null;
+        for (Football.Game g : found) {
+            String y = yearOf(g);
+            if (!y.equals(year)) {
+                year = y;
+                searchLines.add(y);
             }
+            boolean open = yearsTouched ? openSearchYears.contains(y) : y.equals(latest);
+            if (open) searchLines.add(g);
         }
     }
+
+    private int yearCount(String year) {
+        int n = 0;
+        for (Football.Game g : found) if (yearOf(g).equals(year)) n++;
+        return n;
+    }
+
+    /** OK on a year's heading: opens or closes it (the first touch also fixes which years the default had open). */
+    private void toggleYear(String year) {
+        if (!yearsTouched) {
+            yearsTouched = true;
+            openSearchYears.clear();
+            if (!found.isEmpty()) openSearchYears.add(yearOf(found.get(0)));
+        }
+        if (!openSearchYears.remove(year)) openSearchYears.add(year);
+        buildSearchLines();
+        for (int i = 0; i < searchLines.size(); i++) if (year.equals(searchLines.get(i))) resultFocus = i;     // the focus stays on the heading
+    }
+
     private static boolean nameMatches(String name, String[] words) {
         for (String w : words) if (!name.contains(" " + w)) return false;
         return true;
@@ -1652,6 +2129,15 @@ final class FootballPanel {
         pickList.clear();
         pickSet.clear();
         pickList.addAll(football.competitions());
+        Collections.sort(pickList, new Comparator<String>() {      // the ones that came after the first look go first, newest on top
+            @Override public int compare(String a, String b) {
+                String x = Football.firstSeen(a), y = Football.firstSeen(b);
+                if (x == null && y == null) return 0;
+                if (x == null) return 1;
+                if (y == null) return -1;
+                return y.compareTo(x);
+            }
+        });
         for (String c : pickList) if (Football.selected(c)) pickSet.add(c);
         pickFocus = 0;
         pickScroll.snap(0);
@@ -1684,6 +2170,172 @@ final class FootballPanel {
         for (String c : pickList) picks.put(c, pickSet.contains(c));
         Football.choose(picks);
         host.redraw();
+    }
+
+    // MARK: - Flamengo's calendar
+
+    private List<Football.Game> teamGames() {
+        List<Football.Game> out = new ArrayList<>(football.history());
+        List<Football.Game> listed = new ArrayList<>();
+        for (Football.Game g : football.games()) {
+            if (!g.flamengo() || !Football.proGame(g)) continue;
+            // a result the list has without its score yet, while the kept copy has it: the kept one stays alone
+            boolean kept = false;
+            if (g.status == Football.FINISHED && g.homeGoals < 0) for (Football.Game h : out) kept |= Math.abs(h.start - g.start) < 4 * 3_600_000L;
+            if (!kept) listed.add(g);
+        }
+        out.addAll(listed);
+        for (Football.Game f : football.fixtures()) {      // ESPN's calendar adds the games no channel guide lists yet
+            boolean known = false;
+            for (Football.Game g : listed) known |= Math.abs(g.start - f.start) < 4 * 3_600_000L;
+            if (!known) out.add(f);
+        }
+        Collections.sort(out, new Comparator<Football.Game>() {
+            @Override public int compare(Football.Game a, Football.Game b) { return Long.compare(a.start, b.start); }
+        });
+        return out;
+    }
+
+    private void openCalendar() {
+        cal.clear();
+        cal.addAll(teamGames());
+        calFocus = Math.max(0, cal.size() - 1);
+        for (int i = 0; i < cal.size(); i++) {
+            if (cal.get(i).status != Football.FINISHED) {
+                calFocus = i;
+                break;
+            }
+        }
+        calScroll.snap(Math.max(0, Math.min(calFocus - 1, cal.size() - CAL_VISIBLE)));
+        calendar = true;
+        host.redraw();
+    }
+
+    private int moveCalendar(int dy) {
+        int next = Math.max(0, Math.min(cal.size() - 1, calFocus + dy));
+        if (next == calFocus) return STAY;
+        calFocus = next;
+        marqueeT = 0;
+        if (calFocus < calScroll.target) calScroll.target = calFocus;
+        else if (calFocus > calScroll.target + CAL_VISIBLE - 1) calScroll.target = calFocus - CAL_VISIBLE + 1;
+        host.redraw();
+        return MOVED;
+    }
+
+    // MARK: - Flamengo's history by year
+
+    private void openHistory() {
+        hist = true;
+        openYears.add(Football.thisSeason());
+        loadOpenYears();
+        buildHistory(null);
+        hFocus = 0;
+        histScroll.snap(0);
+        host.redraw();
+    }
+
+    /** Fetches the years that are open and not on hand (one at a time in the background); each redraws when it lands. */
+    private void loadOpenYears() {
+        for (final int year : openYears) {
+            if (!football.seasonNeeded(year)) continue;
+            football.loadSeason(year, new Runnable() {
+                @Override public void run() {
+                    if (!hist) return;
+                    HRow now = hFocus >= 0 && hFocus < hrows.size() ? hrows.get(hFocus) : null;
+                    buildHistory(now);
+                    host.redraw();
+                }
+            });
+        }
+    }
+
+    /** The rows: each year, and under an open one its championships (latest first) with their games, latest first. */
+    private void buildHistory(HRow keep) {
+        int keepYear = keep == null ? -1 : keep.year, keepType = keep == null ? -1 : keep.type;
+        Football.Game keepGame = keep == null ? null : keep.game;
+        hrows.clear();
+        float y = 0;
+        for (int year = Football.thisSeason(); year >= Football.FIRST_SEASON; year--) {
+            HRow r = new HRow();
+            r.type = H_YEAR;
+            r.year = year;
+            List<Football.Game> games = football.season(year);
+            r.count = games == null ? -1 : games.size();
+            r.top = y;
+            r.height = H_YEAR_H;
+            y += r.height;
+            hrows.add(r);
+            if (!openYears.contains(year) || games == null) continue;
+            List<String> comps = new ArrayList<>();
+            for (Football.Game g : games) if (!comps.contains(g.competition)) comps.add(g.competition);   // latest game first, so the latest championship first
+            for (String comp : comps) {
+                int n = 0;
+                for (Football.Game g : games) if (g.competition.equals(comp)) n++;
+                HRow head = new HRow();
+                head.type = H_COMP;
+                head.year = year;
+                head.text = comp;
+                head.count = n;
+                head.top = y;
+                head.height = H_COMP_H;
+                y += head.height;
+                hrows.add(head);
+                for (Football.Game g : games) {
+                    if (!g.competition.equals(comp)) continue;
+                    HRow row = new HRow();
+                    row.type = H_GAME;
+                    row.year = year;
+                    row.game = g;
+                    row.top = y;
+                    row.height = H_GAME_H;
+                    y += row.height;
+                    hrows.add(row);
+                }
+            }
+        }
+        hFocus = Math.min(hFocus, hrows.size() - 1);
+        for (int i = 0; i < hrows.size(); i++) {      // the focus stays on the same row when rows are added above or below
+            HRow r = hrows.get(i);
+            if (keepType == r.type && keepYear == r.year && r.game == keepGame) hFocus = i;
+        }
+    }
+
+    private int moveHistory(int dx, int dy) {
+        if (dx < 0 || dy == 0) return STAY;
+        int next = hFocus + dy;
+        while (next >= 0 && next < hrows.size() && hrows.get(next).type == H_COMP) next += dy;
+        if (next < -1 || next >= hrows.size()) return STAY;
+        hFocus = next;
+        marqueeT = 0;
+        if (hFocus >= 0) {
+            HRow r = hrows.get(hFocus);
+            float top = r.top, bottom = r.top + r.height;
+            if (r.type == H_GAME) top -= H_COMP_H;      // the championship's heading shows above its first game
+            if (top < histScroll.target) histScroll.target = Math.max(0, top);
+            else if (bottom > histScroll.target + histViewH) histScroll.target = bottom - histViewH;
+        } else {
+            histScroll.target = 0;
+        }
+        host.redraw();
+        return MOVED;
+    }
+
+    private void pressHistory() {
+        if (hFocus < 0) {
+            histSearch = true;
+            openSearch();
+            return;
+        }
+        if (hFocus >= hrows.size()) return;
+        HRow r = hrows.get(hFocus);
+        if (r.type == H_GAME) {
+            openChannel(r.game);
+        } else if (r.type == H_YEAR) {
+            if (!openYears.remove(r.year)) openYears.add(r.year);
+            loadOpenYears();
+            buildHistory(r);
+            host.redraw();
+        }
     }
 
     // MARK: - Drawing
@@ -1722,6 +2374,10 @@ final class FootballPanel {
         this.active = active;
         darkMode = night > 0.5f;
         int ink = mix(INK, WHITE, night), dim = mix(DIM, 0xFF98989D, night);
+        if (team) {
+            drawTeam(c, k, night, area, ink, dim);
+            return;
+        }
         int layer = c.saveLayer(area.left - EDGE * k, area.top - EDGE * k, area.right + EDGE * k, area.bottom + EDGE * k, null);
         c.clipRect(area.left - EDGE * k, area.top - EDGE * k, area.right + EDGE * k, area.bottom + EDGE * k);
         float shift = scroll.value;
@@ -1767,7 +2423,7 @@ final class FootballPanel {
     }
 
     boolean tableOpen() {
-        return table;
+        return table && !team;
     }
 
     /** The table, on a layer of its own over the whole screen (HomeView blurs what is under it). */
@@ -1829,23 +2485,43 @@ final class FootballPanel {
         boolean showClubs = clubs.size() > 1;
         float clubsH = showClubs ? 64 * k : 0;
         int visible = Math.max(1, (int) ((panel.height() - 140 * k - clubsH) / rowH));
+        // The rows: in Flamengo's history the games sit under a heading for each year, which opens and closes (String = a year)
         List<Object> lines = searchLines;
         resultFocus = Math.max(0, Math.min(resultFocus, lines.size() - 1));
         if (!lines.isEmpty()) {
             int focusRow = resultFocus;
-            if (focusRow > 0 && lines.get(focusRow - 1) instanceof Heading) focusRow--;      // show the heading above its first game
+            if (focusRow > 0 && (lines.get(focusRow - 1) instanceof String || lines.get(focusRow - 1) instanceof Heading)) focusRow--;      // show the heading above its first game
             if (focusRow < resultTop) resultTop = focusRow;
             if (resultFocus >= resultTop + visible) resultTop = resultFocus - visible + 1;
         }
         resultTop = Math.max(0, Math.min(resultTop, Math.max(0, lines.size() - visible)));
         meta.setColor(dim);
-        String count = query.isEmpty() ? "Os jogos do clube aparecem aqui"
-                : found.isEmpty() ? "Nenhum jogo encontrado" : found.size() + (found.size() == 1 ? " jogo" : " jogos");
+        int loading = histSearch ? yearsLoading() : 0;
+        String more = loading > 0 ? "  ·  carregando " + loading + (loading == 1 ? " ano…" : " anos…") : "";
+        String count = query.isEmpty() ? (histSearch ? "Clube, campeonato ou ano (desde " + Football.FIRST_SEASON + ")" + more : "Os jogos do clube aparecem aqui")
+                : found.isEmpty() ? (loading > 0 ? "Procurando" + more : "Nenhum jogo encontrado") : found.size() + (found.size() == 1 ? " jogo" : " jogos") + more;
         c.drawText(count, rx, panel.top + 62 * k, meta);
         float listTop = panel.top + 84 * k + clubsH;
         if (showClubs) drawClubs(c, k, night, rx, panel.top + 84 * k, rw, ink, dim);
         for (int row = resultTop; row < Math.min(lines.size(), resultTop + visible); row++) {
             float y = listTop + (row - resultTop) * rowH;
+            if (lines.get(row) instanceof String) {      // a year's heading: a card that opens or closes it
+                String year = (String) lines.get(row);
+                int n = yearCount(year);
+                boolean onYear = inResults && row == resultFocus;
+                boolean open = false;
+                if (row + 1 < lines.size() && lines.get(row + 1) instanceof Football.Game) open = true;
+                cell.set(rx, y + 6 * k, rx + rw, y + rowH - 6 * k);
+                fill.setColor(onYear ? 0xFF0A84FF : mix(0x66FFFFFF, 0x2AFFFFFF, night));
+                c.drawRoundRect(cell, 14 * k, 14 * k, fill);
+                float mid = cell.centerY();
+                drawChevron(c, k, rx + 34 * k, mid, open, onYear ? 0xFFFFFFFF : ink);
+                strong.setColor(onYear ? 0xFFFFFFFF : ink);
+                c.drawText(year, rx + 66 * k, mid + Ui.halfCap(strong), strong);
+                meta.setColor(onYear ? 0xDDFFFFFF : dim);
+                c.drawText(n + (n == 1 ? " jogo" : " jogos"), rx + 66 * k + strong.measureText(year) + 16 * k, mid + Ui.halfCap(meta), meta);
+                continue;
+            }
             if (lines.get(row) instanceof Heading) {      // the day and the competition of the games under it
                 String text = ((Heading) lines.get(row)).text;
                 header.setColor(ink);
@@ -1860,9 +2536,9 @@ final class FootballPanel {
             fill.setColor(on ? 0xFF0A84FF : mix(0xFFFFFFFF, 0xFF3A3A3C, night));
             c.drawRoundRect(cell, 14 * k, 14 * k, fill);
             boolean live = g.status == Football.LIVE;
-            String when = live ? "Ao vivo" : clock(g);
+            String when = live ? "Ao vivo" : (histSearch ? fullDate(g.date) : clock(g)) + (histSearch ? " · " + clock(g) : "");
             meta.setColor(on ? 0xDDFFFFFF : live ? ink : dim);
-            String detail = when + (g.round.isEmpty() ? "" : " · " + g.round);
+            String detail = histSearch ? when + " · " + g.competition : when + (g.round.isEmpty() ? "" : " · " + g.round);
             c.drawText(ellipsize(detail, meta, rw - 32 * k), rx + 20 * k, y + 32 * k, meta);
             String score = g.homeGoals >= 0 && g.awayGoals >= 0 && g.status != Football.UPCOMING ? g.homeGoals + " x " + g.awayGoals : "x";
             name.setColor(on ? 0xFFFFFFFF : ink);
@@ -1871,7 +2547,7 @@ final class FootballPanel {
             c.drawText(ellipsize(line, name, rw - 32 * k), rx + 20 * k, y + 66 * k, name);
         }
         meta.setColor(dim);
-        String hint = inResults && onClubs ? "← → clube · OK marca ou tira a ★ (Meus times) · ↓ jogos · Voltar fecha" : inResults ? "↑ ↓ jogos · OK abre · ← teclado · Voltar fecha"
+        String hint = inResults && onClubs ? "← → clube · OK marca ou tira a ★ (Meus times) · ↓ jogos · Voltar fecha" : inResults ? (histSearch ? "↑ ↓ anos e jogos · OK abre o ano ou os gols · ← teclado · Voltar fecha" : "↑ ↓ jogos · OK abre · ← teclado · Voltar fecha")
                 : "↑ ↓ ← → letras · OK digita · → jogos · Voltar fecha";
         c.drawText(hint, panel.left + 40 * k, panel.bottom - 22 * k, meta);
     }
@@ -1969,6 +2645,17 @@ final class FootballPanel {
         card(c, k, x, y, WIDTH, h, focused, night);
     }
 
+    /** A day's (or group's) "Abrir tudo" or "Fechar tudo", right of its title: blue while it has the focus. */
+    private void drawBulk(Canvas c, float k, Row r, float x, float y, float night) {
+        float bl = x + (WIDTH - COMP_BTN_W) * k;
+        box.set(bl, y, x + WIDTH * k, y + r.height * k);
+        fill.setColor(onCompBtn ? 0xFF0A84FF : mix(0xF2FFFFFF, 0x26FFFFFF, night));
+        c.drawRoundRect(box, 16 * k, 16 * k, fill);
+        String what = r.bulk == 1 ? "Abrir tudo" : "Fechar tudo";
+        strong.setColor(onCompBtn ? 0xFFFFFFFF : mix(INK, WHITE, night));
+        c.drawText(what, box.centerX() - strong.measureText(what) / 2, box.centerY() + Ui.halfCap(strong), strong);
+    }
+
     /** A card `w` wide (1920×1080 units); the lists' own are WIDTH wide. */
     private void card(Canvas c, float k, float x, float y, float w, float h, boolean focused, float night) {
         box.set(x, y, x + w * k, y + h * k);
@@ -2035,10 +2722,13 @@ final class FootballPanel {
         boolean search = r.type == FILTER && onSearch;       // the focus is on the round search button, not on the row
         boolean mode = r.type == FILTER && onMode;           // or on the mode button
         boolean favB = r.type == FILTER && onFavs, tabB = r.type == FILTER && onTables;
-        boolean row = focused && !search && !mode && !favB && !tabB;
+        boolean bulkBtn = focused && r.bulk > 0;             // the day's "Abrir tudo" button shows on its right
+        boolean row = focused && !search && !mode && !favB && !tabB && !(bulkBtn && onCompBtn);
         float inset = r.type == DAY ? 36 * k : 0;            // a day sits a little in from the group it belongs to
+        float rowW = bulkBtn ? WIDTH - COMP_BTN_W - SEARCH_GAP : WIDTH;
+        if (bulkBtn) drawBulk(c, k, r, x, y, night);
         if (inset > 0) {
-            box.set(x + inset, y, x + WIDTH * k, y + r.height * k);
+            box.set(x + inset, y, x + rowW * k, y + r.height * k);
             if (row) {
                 fill.setColor(0x24000000);
                 box.offset(0, 6 * k);
@@ -2053,7 +2743,7 @@ final class FootballPanel {
             // Two separate cards on the line: the competitions, and (a gap apart) the round search button
             card(c, k, x, y, WIDTH - SEARCH_W - SEARCH_GAP - MODE_W - SEARCH_GAP - TABLES_W - SEARCH_GAP - FAV_W - SEARCH_GAP, r.height, row, night);
         } else {
-            card(c, k, x, y, r.height, row, night);
+            card(c, k, x, y, rowW, r.height, row, night);
         }
         if (row) {
             ink = INK;
@@ -2601,6 +3291,704 @@ final class FootballPanel {
         }
     }
 
+    // MARK: - Flamengo's card and calendar
+
+    private Football.Game nextGame() {
+        Football.Game best = null;
+        for (Football.Game g : football.games()) {
+            if (!g.flamengo() || !Football.proGame(g)) continue;
+            if (g.status == Football.LIVE) return g;
+            if (g.status == Football.FINISHED) continue;
+            if (best == null || g.start < best.start) best = g;
+        }
+        // The schedule only looks a week ahead: ESPN's calendar gives the next game however far off it is
+        for (Football.Game f : football.fixtures()) {
+            if (f.start < System.currentTimeMillis()) continue;
+            if (best != null && (f.start >= best.start || Math.abs(f.start - best.start) < 4 * 3_600_000L)) continue;
+            best = f;
+        }
+        return best;
+    }
+
+    private String opponent(Football.Game g) {
+        return g.home.contains(Football.TEAM) ? g.away : g.home;
+    }
+
+    // The Flamengo pictures in assets/flamengo: the card shows "torcida" and the calendar window shows "cristo", each
+    // loaded once in the background (a full-size decode takes a moment on the TV).
+    private static String[] photoNames;
+    private static final Bitmap[] PHOTOS = new Bitmap[2];             // 0 = the card's, 1 = the window's
+    private static final boolean[] PHOTO_LOADING = new boolean[2];
+    private final android.graphics.Rect photoSrc = new android.graphics.Rect();
+    private Bitmap blur, blurSource;    // a tiny copy of the card's picture, stretched to blur the background
+
+    private String[] photoFiles() {
+        if (photoNames == null) {
+            try {
+                photoNames = context.getAssets().list("flamengo");
+            } catch (java.io.IOException e) {
+                photoNames = new String[0];
+            }
+            if (photoNames == null) photoNames = new String[0];
+            java.util.Arrays.sort(photoNames);
+        }
+        return photoNames;
+    }
+
+    /** The file for the card ("torcida") or the window ("cristo"); a missing one falls back to the other, or to any picture. */
+    private String photoFile(boolean tall) {
+        String[] files = photoFiles();
+        String want = tall ? "cristo" : "torcida", other = tall ? "torcida" : "cristo", fallback = null;
+        for (String f : files) {
+            if (f.contains(want)) return f;
+            if (f.contains(other) || fallback == null) fallback = f;
+        }
+        return fallback;
+    }
+
+    /** Which part of the picture shows (0 = top, 1 = bottom): the wide crop of the card, or the tall one of the window. */
+    private static float focus(String file, boolean tall) {
+        if (file.contains("torcida")) return tall ? 1f : 0.85f;
+        if (file.contains("cristo")) return tall ? 0.85f : 1f;     // down to the Christ statue and the hills
+        return tall ? 0.09f : 0.03f;
+    }
+
+    private Bitmap photo(boolean tall) {
+        final int slot = tall ? 1 : 0;
+        final String file = photoFile(tall);
+        if (file == null) return null;
+        synchronized (FootballPanel.class) {
+            if (PHOTOS[slot] != null) return PHOTOS[slot];
+            if (PHOTO_LOADING[slot]) return null;
+            PHOTO_LOADING[slot] = true;
+        }
+        new Thread(() -> {
+            Bitmap loaded = null;
+            try (java.io.InputStream in = context.getAssets().open("flamengo/" + file)) {
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.RGB_565;
+                Bitmap raw = android.graphics.BitmapFactory.decodeStream(in, null, o);
+                if (raw != null) {
+                    float s = Math.min(1f, 900f / raw.getWidth());
+                    loaded = s < 1 ? Bitmap.createScaledBitmap(raw, Math.round(raw.getWidth() * s), Math.round(raw.getHeight() * s), true) : raw;
+                    if (loaded != raw) raw.recycle();
+                }
+            } catch (java.io.IOException | RuntimeException | OutOfMemoryError e) {
+                AppLog.w("flamengo photo: " + e.getMessage());
+            }
+            synchronized (FootballPanel.class) {
+                if (loaded != null) PHOTOS[slot] = loaded;
+                PHOTO_LOADING[slot] = false;
+            }
+            if (loaded != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(host::redraw);   // the screen is drawn on the main thread
+        }, "flamengo-photo").start();
+        return null;
+    }
+
+    /** The club's artwork: the card's picture (a wide crop) or the window's (a tall one), else its colors with the crest. */
+    private void drawArt(Canvas c, float k, RectF art, float radius, boolean tall) {
+        c.save();
+        clip.reset();
+        clip.addRoundRect(art, new float[] {radius, radius, 0, 0, 0, 0, radius, radius}, Path.Direction.CW);
+        c.clipPath(clip);
+        Bitmap p = photo(tall);
+        if (p != null && !tall && p.getHeight() > p.getWidth() * 1.3f) {
+            // A tall picture on the wide card: all of it, zoomed out, over a blurred copy of itself.
+            if (blurSource != p) {      // a band of the picture with the card's proportions, shrunk: stretched back it is a soft glow
+                int bandH = Math.max(1, Math.min(p.getHeight(), Math.round(p.getWidth() * art.height() / art.width())));
+                int bandTop = Math.round((p.getHeight() - bandH) * 0.72f);
+                Bitmap band = Bitmap.createBitmap(p, 0, bandTop, p.getWidth(), bandH);
+                blur = Bitmap.createScaledBitmap(band, 40, Math.max(2, Math.round(40f * bandH / p.getWidth())), true);
+                blurSource = p;
+            }
+            c.drawBitmap(blur, null, art, image);
+            fill.setColor(0x73000000);
+            c.drawRect(art, fill);
+            float h = art.height() - 36 * k, w = p.getWidth() * h / p.getHeight();
+            dst.set(art.centerX() - w / 2, art.top + 18 * k, art.centerX() + w / 2, art.top + 18 * k + h);
+            c.save();
+            clip.reset();
+            clip.addRoundRect(dst, 16 * k, 16 * k, Path.Direction.CW);
+            c.clipPath(clip);
+            c.drawBitmap(p, null, dst, image);
+            c.restore();
+        } else if (p != null) {
+            float scale = Math.max(art.width() / p.getWidth(), art.height() / p.getHeight());
+            float vw = art.width() / scale, vh = art.height() / scale;
+            float focus = focus(photoFile(tall), tall);
+            int left = Math.round((p.getWidth() - vw) / 2), top = Math.round((p.getHeight() - vh) * focus);
+            photoSrc.set(left, top, Math.round(left + vw), Math.round(top + vh));
+            c.drawBitmap(p, photoSrc, art, image);
+            // A soft shade at the bottom for the credit and the crest.
+            if (!tall) {    // the window's picture is already dark at the bottom
+                fill.setShader(new LinearGradient(0, art.bottom - 130 * k, 0, art.bottom, 0x00000000, 0xB3000000, Shader.TileMode.CLAMP));
+                c.drawRect(art.left, art.bottom - 130 * k, art.right, art.bottom, fill);
+                fill.setShader(null);
+            }
+        } else {
+            artShader = new LinearGradient(art.left, art.top, art.right, art.bottom, 0xFFC8102E, 0xFF14090B, Shader.TileMode.CLAMP);
+            fill.setShader(artShader);
+            c.drawRect(art, fill);
+            fill.setShader(null);
+        }
+        c.restore();
+        if (p != null) {
+            float s = 84 * k;
+            crest(c, art.right - 22 * k - s / 2, art.bottom - 22 * k - s / 2, s, Football.FLAMENGO_LOGO, Crests.SMALL);
+        } else {
+            crest(c, art.centerX(), art.centerY(), Math.min(art.width(), art.height()) * 0.62f, Football.FLAMENGO_LOGO, Crests.LARGE);
+        }
+    }
+
+    /**
+     * The tab's games: the next one (live, or the first not played; null when none is set) first, then the ones after it
+     * by date, then the results, latest first. The focus stays on the same game when the list is made again.
+     */
+    private void buildTeam() {
+        Football.Game was = teamFocus >= 0 && teamFocus < teamSeq.size() ? teamSeq.get(teamFocus) : null;
+        List<Football.Game> all = teamGames();
+        Football.Game next = nextGame();
+        teamSeq.clear();
+        teamSeq.add(next);
+        for (Football.Game g : all) {
+            if (g.status == Football.FINISHED || g == next || (next != null && Math.abs(g.start - next.start) < 4 * 3_600_000L)) continue;
+            if (g.start > System.currentTimeMillis() - 3 * 3_600_000L) teamSeq.add(g);
+        }
+        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).status == Football.FINISHED && all.get(i) != next) teamSeq.add(all.get(i));
+        int keep = -1;
+        for (int i = 0; was != null && i < teamSeq.size(); i++) {
+            Football.Game g = teamSeq.get(i);
+            if (g != null && g.start == was.start && g.home.equals(was.home)) keep = i;
+        }
+        teamFocus = keep >= 0 ? keep : Math.max(firstTeamFocus(), Math.min(teamFocus, teamSeq.size() - 1));
+    }
+
+    private int firstTeamFocus() {
+        return !teamSeq.isEmpty() && teamSeq.get(0) == null && teamSeq.size() > 1 ? 1 : 0;
+    }
+
+    /** Flamengo's side of a played game: 'V', 'E' or 'D' (' ' without a score). */
+    private static char result(Football.Game g) {
+        if (g.homeGoals < 0 || g.awayGoals < 0) return ' ';
+        boolean home = g.home.contains(Football.TEAM);
+        int mine = home ? g.homeGoals : g.awayGoals, theirs = home ? g.awayGoals : g.homeGoals;
+        return mine > theirs ? 'V' : mine == theirs ? 'E' : 'D';
+    }
+
+    private static final int WIN = 0xFF248A3D, LOSS = 0xFFD70015;
+
+    /** A round mark with V, E or D: green, grey or red. */
+    private void resultDot(Canvas c, float k, float cx, float cy, float size, char r, float night) {
+        int col = r == 'V' ? mix(WIN, 0xFF30D158, night) : r == 'D' ? mix(LOSS, 0xFFFF453A, night) : mix(DIM, 0xFF98989D, night);
+        fill.setColor(Ui.alpha(col, 0.16f));
+        c.drawCircle(cx, cy, size / 2, fill);
+        Paint t = Ui.text(Ui.semibold, size * 0.44f, col);
+        String s = String.valueOf(r);
+        c.drawText(s, cx - t.measureText(s) / 2, cy + Ui.halfCap(t), t);
+    }
+
+    /**
+     * The Flamengo tab on one screen: the next game on top over the club's picture, the games after it and the results
+     * under it (Up and Down, OK for where to watch or the goals, Left for the years before), and on the right the
+     * campaign in the next game's championship and the last five results.
+     */
+    private void drawTeam(Canvas c, float k, float night, RectF area, int ink, int dim) {
+        ink = mix(INK, WHITE, night);
+        dim = mix(DIM, 0xFF98989D, night);
+        if (teamSeq.isEmpty()) buildTeam();
+        float side = 430 * k, gap = 16 * k, lw = area.width() - side - gap;
+        float heroH = 200 * k;
+        Football.Game next = teamSeq.isEmpty() ? null : teamSeq.get(0);
+        drawHero(c, k, night, new RectF(area.left, area.top, area.left + lw, area.top + heroH), next, active && teamFocus == 0 && next != null);
+        drawTeamList(c, k, night, new RectF(area.left, area.top + heroH + gap, area.left + lw, area.bottom), ink, dim);
+        float rx = area.left + lw + gap;
+        float campH = 236 * k;
+        drawCampaign(c, k, night, new RectF(rx, area.top, area.right, area.top + campH), next, ink, dim);
+        drawForm(c, k, night, new RectF(rx, area.top + campH + gap, area.right, area.bottom), ink, dim);
+        if (hist) drawHistory(c, k, night, area, ink, dim);
+        if (searching) drawSearch(c, k, night, area, ink, dim);
+        if (choosing) drawChooser(c, k, night, area, ink, dim);
+    }
+
+    /** The next game over the club's picture: when, the clubs and where to watch it. */
+    private void drawHero(Canvas c, float k, float night, RectF hero, Football.Game g, boolean focused) {
+        float r = 24 * k;
+        if (focused) {      // the blue ring of the focus, a little outside the card
+            fill.setStyle(Paint.Style.STROKE);
+            fill.setStrokeWidth(5 * k);
+            fill.setColor(0xFF0A84FF);
+            box.set(hero.left - 6 * k, hero.top - 6 * k, hero.right + 6 * k, hero.bottom + 6 * k);
+            c.drawRoundRect(box, r + 6 * k, r + 6 * k, fill);
+            fill.setStyle(Paint.Style.FILL);
+        }
+        c.save();
+        clip.reset();
+        clip.addRoundRect(hero, r, r, Path.Direction.CW);
+        c.clipPath(clip);
+        Bitmap p = photo(false);
+        if (p != null) {
+            float scale = Math.max(hero.width() / p.getWidth(), hero.height() / p.getHeight());
+            float vw = hero.width() / scale, vh = hero.height() / scale;
+            int left = Math.round((p.getWidth() - vw) / 2), top = Math.round((p.getHeight() - vh) * focus(photoFile(false), false));
+            photoSrc.set(left, top, Math.round(left + vw), Math.round(top + vh));
+            c.drawBitmap(p, photoSrc, hero, image);
+            // dark on the left (the text) and a little everywhere, the picture's red still through it
+            fill.setShader(new LinearGradient(hero.left, 0, hero.right, 0, new int[] {0xE0140306, 0xA0140306, 0x8C140306}, new float[] {0, 0.45f, 1}, Shader.TileMode.CLAMP));
+            c.drawRect(hero, fill);
+            fill.setShader(null);
+        } else {
+            fill.setShader(new LinearGradient(hero.left, hero.top, hero.right, hero.bottom, 0xFF2A0007, 0xFFC8102E, Shader.TileMode.CLAMP));
+            c.drawRect(hero, fill);
+            fill.setShader(null);
+        }
+        c.restore();
+        float x = hero.left + 36 * k, cy = hero.centerY();
+        Paint white = Ui.text(Ui.medium, 22 * k, 0xE6FFFFFF);
+        if (g == null) {
+            Paint t = Ui.text(Ui.semibold, 40 * k, 0xFFFFFFFF);
+            c.drawText(football.games().isEmpty() ? "Carregando os jogos…" : "Nenhum jogo marcado", x, cy - 6 * k, t);
+            c.drawText("O próximo aparece aqui assim que for marcado", x, cy + 34 * k, white);
+            return;
+        }
+        boolean live = g.status == Football.LIVE;
+        // the tag: "Próximo jogo" or "Ao vivo"
+        String tag = live ? "AO VIVO" + (g.minute.isEmpty() ? "" : " · " + g.minute) : "PRÓXIMO JOGO";
+        Paint tp = Ui.text(Ui.semibold, 19 * k, 0xFFFFFFFF);
+        float tw = tp.measureText(tag) + 28 * k;
+        fill.setColor(live ? 0xFFE0443A : 0x33FFFFFF);
+        box.set(x, hero.top + 32 * k, x + tw, hero.top + 66 * k);
+        c.drawRoundRect(box, 17 * k, 17 * k, fill);
+        c.drawText(tag, x + 14 * k, box.centerY() + Ui.halfCap(tp), tp);
+        Paint when = Ui.text(Ui.semibold, 50 * k, 0xFFFFFFFF);
+        String day = live ? "Agora" : dayLabel(g.date);
+        c.drawText(ellipsize(day, when, 300 * k), x, hero.top + 122 * k, when);
+        // "dom 29/11 · 16:00 · Brasileirão - Série A": the short date, so the championship fits
+        String dm = g.date.length() == 10 ? g.date.substring(8) + "/" + g.date.substring(5, 7) : g.date;
+        String wd = shortDate(g.date);
+        wd = wd.contains(".,") ? wd.substring(0, wd.indexOf(".,")) + " " : "";
+        String sub = wd + dm + " · " + clock(g) + " · " + g.competition;
+        c.drawText(ellipsize(sub, white, 540 * k), x, hero.top + 160 * k, white);      // under the crests, so it can run past them
+        // the clubs, centered between the "when" and "where" blocks
+        float mid = hero.left + hero.width() * 0.53f, cs = 84 * k;
+        boolean flaHome = g.home.contains(Football.TEAM);
+        String homeLogo = g.homeLogo.isEmpty() && flaHome ? Football.FLAMENGO_LOGO : g.homeLogo;
+        String awayLogo = g.awayLogo.isEmpty() && !flaHome ? Football.FLAMENGO_LOGO : g.awayLogo;
+        boolean scored = live && g.homeGoals >= 0 && g.awayGoals >= 0;
+        String vs = scored ? g.homeGoals + " × " + g.awayGoals : "×";
+        Paint sp = Ui.text(scored ? Ui.semibold : Ui.light, (scored ? 44 : 36) * k, 0xFFFFFFFF);
+        float vw = sp.measureText(vs), half = vw / 2 + 24 * k;
+        crest(c, mid - half - cs / 2, cy, cs, homeLogo, Crests.SMALL);
+        crest(c, mid + half + cs / 2, cy, cs, awayLogo, Crests.SMALL);
+        c.drawText(vs, mid - vw / 2, cy + Ui.halfCap(sp), sp);
+        Paint clubs = Ui.text(Ui.semibold, 34 * k, 0xFFFFFFFF);
+        String hn = g.home, an = g.away;
+        float nameW = 240 * k;
+        String hs = ellipsize(hn, clubs, nameW), as = ellipsize(an, clubs, nameW);
+        c.drawText(hs, mid - half - cs - 18 * k - clubs.measureText(hs), cy + Ui.halfCap(clubs), clubs);
+        c.drawText(as, mid + half + cs + 18 * k, cy + Ui.halfCap(clubs), clubs);
+        // where to watch, at the right
+        float right = hero.right - 34 * k;
+        Paint lbl = Ui.text(Ui.medium, 20 * k, 0xCCFFFFFF);
+        String w1 = g.broadcast.isEmpty() ? "Transmissão a confirmar" : "Onde assistir";
+        c.drawText(w1, right - lbl.measureText(w1), hero.top + 62 * k, lbl);
+        if (!g.broadcast.isEmpty()) {
+            Paint chip = Ui.text(Ui.semibold, 21 * k, INK);
+            String[] parts = Football.shortBroadcast(g.broadcast).split(",\\s*|\\s+e\\s+");
+            float cx = right;
+            for (int i = parts.length - 1; i >= 0 && i >= parts.length - 3; i--) {
+                String t = parts[i].trim();
+                if (t.isEmpty()) continue;
+                float w = chip.measureText(t) + 32 * k;
+                fill.setColor(0xFFFFFFFF);
+                box.set(cx - w, hero.top + 82 * k, cx, hero.top + 122 * k);
+                c.drawRoundRect(box, 20 * k, 20 * k, fill);
+                c.drawText(t, cx - w + 16 * k, box.centerY() + Ui.halfCap(chip), chip);
+                cx -= w + 10 * k;
+            }
+        }
+        String hint = "OK abre onde assistir";
+        Paint hp = Ui.text(Ui.medium, 19 * k, 0xB3FFFFFF);
+        c.drawText(hint, right - hp.measureText(hint), hero.top + 160 * k, hp);
+    }
+
+    /** The games after the next one ("A seguir") and the results ("Resultados"), the focused one highlighted. */
+    private void drawTeamList(Canvas c, float k, float night, RectF box0, int ink, int dim) {
+        fill.setColor(mix(0xFFFFFFFF, 0xFF1C1C1E, night));
+        c.drawRoundRect(box0, 24 * k, 24 * k, fill);
+        float x = box0.left + 26 * k, right = box0.right - 26 * k;
+        Paint head = Ui.text(Ui.semibold, 22 * k, dim);
+        c.drawText("Calendário", x, box0.top + 40 * k, head);
+        Paint hint = Ui.text(Ui.medium, 18 * k, mix(0xFFAEAEB2, 0xFF636366, night));
+        String h = "↑ ↓ jogos · OK gols ou onde assistir · ← anos anteriores";
+        c.drawText(h, right - hint.measureText(h), box0.top + 40 * k, hint);
+        float top = box0.top + 56 * k, bottom = box0.bottom - 10 * k, rowH = 52 * k, secH = 36 * k;
+        // where each item sits in the list (sections are labels between the rows)
+        int n = teamSeq.size();
+        float[] at = new float[n];
+        float y = 0, focusTop = 0, focusBottom = 0;
+        int lastKind = -1;
+        for (int i = 1; i < n; i++) {
+            Football.Game g = teamSeq.get(i);
+            int kind = g.status == Football.FINISHED ? 1 : 0;
+            if (kind != lastKind) {
+                y += secH;
+                lastKind = kind;
+            }
+            at[i] = y;
+            if (i == teamFocus) {
+                focusTop = y - (kind != (i > 1 ? (teamSeq.get(i - 1).status == Football.FINISHED ? 1 : 0) : -1) ? secH : 0);
+                focusBottom = y + rowH;
+            }
+            y += rowH;
+        }
+        float view = bottom - top;
+        if (teamFocus <= 1) teamScroll = 0;
+        else if (focusTop < teamScroll) teamScroll = focusTop;
+        else if (focusBottom > teamScroll + view) teamScroll = focusBottom - view;
+        c.save();
+        c.clipRect(box0.left, top, box0.right, bottom);
+        // The sections as pills: "A seguir" in blue, "Resultados" in grey
+        Paint sec = Ui.text(Ui.semibold, 16 * k, 0xFFFFFFFF);
+        sec.setLetterSpacing(0.1f);
+        lastKind = -1;
+        for (int i = 1; i < n; i++) {
+            Football.Game g = teamSeq.get(i);
+            int kind = g.status == Football.FINISHED ? 1 : 0;
+            float ry = top + at[i] - teamScroll;
+            if (kind != lastKind) {
+                lastKind = kind;
+                String label = kind == 1 ? "RESULTADOS" : "A SEGUIR";
+                int col = kind == 1 ? mix(DIM, 0xFF98989D, night) : 0xFF0A84FF;
+                float pw = sec.measureText(label) + 24 * k, ph = 26 * k, py = ry - secH + 4 * k;
+                fill.setColor(Ui.alpha(col, 0.14f));
+                pickLine.set(x - 4 * k, py, x - 4 * k + pw, py + ph);
+                c.drawRoundRect(pickLine, ph / 2, ph / 2, fill);
+                sec.setColor(col);
+                c.drawText(label, x + 8 * k, py + ph / 2 + Ui.halfCap(sec), sec);
+            }
+            if (ry + rowH < top || ry > bottom) continue;
+            boolean on = active && i == teamFocus;
+            if (on) {
+                pickLine.set(x - 14 * k, ry + 2 * k, right + 14 * k, ry + rowH - 2 * k);
+                fill.setColor(mix(0xFFE5E5EA, 0xFF3A3A3C, night));
+                c.drawRoundRect(pickLine, 14 * k, 14 * k, fill);
+            }
+            teamRow(c, k, night, g, x, right, ry, rowH, ink, dim);
+        }
+        c.restore();
+        if (n <= 1) {
+            meta.setColor(dim);
+            c.drawText("Sem outros jogos para mostrar ainda.", x, top + 40 * k, meta);
+        }
+    }
+
+    /** One game in the list: date, the clubs with the score, V/E/D, and where to watch or the goals. */
+    private void teamRow(Canvas c, float k, float night, Football.Game g, float x, float right, float y, float h, int ink, int dim) {
+        Paint d1 = Ui.text(Ui.semibold, 20 * k, ink), d2 = Ui.text(Ui.medium, 16 * k, dim);
+        String date = shortDate(g.date).replace(".,", "").replace(".", "") + " · " + clock(g);
+        c.drawText(ellipsize(date, d1, 220 * k), x, y + 24 * k, d1);
+        c.drawText(ellipsize(g.competition, d2, 220 * k), x, y + 44 * k, d2);
+        float mid = x + 230 * k + (right - x - 230 * k - 250 * k) / 2, cy = y + h / 2, cs = 34 * k;
+        boolean flaHome = g.home.contains(Football.TEAM);
+        String homeLogo = g.homeLogo.isEmpty() && flaHome ? Football.FLAMENGO_LOGO : g.homeLogo;
+        String awayLogo = g.awayLogo.isEmpty() && !flaHome ? Football.FLAMENGO_LOGO : g.awayLogo;
+        boolean scored = g.homeGoals >= 0 && g.awayGoals >= 0 && g.status != Football.UPCOMING;
+        String vs = scored ? g.homeGoals + " × " + g.awayGoals : "×";
+        Paint sp = Ui.text(scored ? Ui.semibold : Ui.light, 26 * k, scored ? ink : dim);
+        float half = 62 * k;
+        c.drawText(vs, mid - sp.measureText(vs) / 2, cy + Ui.halfCap(sp), sp);
+        crest(c, mid - half - cs / 2, cy, cs, homeLogo, Crests.SMALL);
+        crest(c, mid + half + cs / 2 + (g.status == Football.FINISHED ? 46 * k : 0), cy, cs, awayLogo, Crests.SMALL);
+        if (g.status == Football.FINISHED) resultDot(c, k, mid + half + 18 * k, cy, 30 * k, result(g), night);
+        Paint nm = Ui.text(Ui.semibold, 24 * k, ink);
+        float nw = 230 * k;
+        String hs = ellipsize(g.home, nm, nw), as = ellipsize(g.away, nm, nw);
+        c.drawText(hs, mid - half - cs - 12 * k - nm.measureText(hs), cy + Ui.halfCap(nm), nm);
+        c.drawText(as, mid + half + cs + 12 * k + (g.status == Football.FINISHED ? 46 * k : 0), cy + Ui.halfCap(nm), nm);
+        String act = g.status == Football.FINISHED ? "▶ Gols no YouTube" : g.broadcast.isEmpty() ? "Transmissão a confirmar" : Football.shortBroadcast(g.broadcast);
+        Paint ap = Ui.text(Ui.semibold, 18 * k, g.status == Football.FINISHED ? mix(0xFFCC0000, 0xFFFF453A, night) : dim);
+        String shown = ellipsize(act, ap, 240 * k);
+        c.drawText(shown, right - ap.measureText(shown), cy + Ui.halfCap(ap), ap);
+    }
+
+    /**
+     * The campaign in the next game's championship (the last one played when no game is set): the table's place, points
+     * and record; in a knockout, the round and the tie; else the record in it this season.
+     */
+    private void drawCampaign(Canvas c, float k, float night, RectF b, Football.Game next, int ink, int dim) {
+        fill.setColor(mix(0xFFFFFFFF, 0xFF1C1C1E, night));
+        c.drawRoundRect(b, 24 * k, 24 * k, fill);
+        String comp = next != null ? next.competition : "";
+        if (comp.isEmpty()) for (int i = 1; i < teamSeq.size() && comp.isEmpty(); i++) if (teamSeq.get(i).status == Football.FINISHED) comp = teamSeq.get(i).competition;
+        float x = b.left + 26 * k, right = b.right - 26 * k;
+        Paint head = Ui.text(Ui.semibold, 21 * k, dim);
+        c.drawText(ellipsize(comp.isEmpty() ? "Campanha" : comp + (next == null ? " · final" : ""), head, right - x), x, b.top + 40 * k, head);
+        if (comp.isEmpty()) return;
+        // the table, when there is one and Flamengo is in it
+        Football.Standing mine = null, other = null;
+        if (Football.hasTable(comp)) {
+            Football.Table t = football.table(comp);
+            // A fetch that failed (no network when the TV woke) is asked again a minute later, not left for good
+            boolean failed = t != null && t.groups.isEmpty() && t.stale.isEmpty();
+            if ((t == null && !campaignAsked.equals(comp)) || (failed && System.currentTimeMillis() - campaignAskedAt > 60_000L)) {
+                campaignAsked = comp;
+                campaignAskedAt = System.currentTimeMillis();
+                football.loadTable(comp, new Runnable() { @Override public void run() { host.redraw(); } });
+            }
+            // Until the table comes, nothing: the record of the few games kept here ("3V 3E, 6 jogos") isn't the season's
+            if (t == null || failed) {
+                Paint small = Ui.text(Ui.medium, 19 * k, dim);
+                c.drawText(t == null ? "Carregando a tabela…" : "Tabela indisponível agora", x, b.top + 110 * k, small);
+                return;
+            }
+            if (t != null) for (List<Football.Standing> grp : t.groups) for (Football.Standing st : grp) if (st.team.contains(Football.TEAM)) {
+                mine = st;
+                other = grp.size() > 1 ? grp.get(st.rank == 1 ? 1 : 0) : null;
+            }
+        }
+        if (mine != null) {
+            Paint rank = Ui.text(Ui.semibold, 84 * k, mix(0xFFC8102E, 0xFFFF453A, night));
+            String rs = mine.rank + "º";
+            c.drawText(rs, x, b.top + 128 * k, rank);
+            float tx = x + rank.measureText(rs) + 16 * k;
+            Paint pts = Ui.text(Ui.semibold, 26 * k, ink), small = Ui.text(Ui.medium, 18 * k, dim);
+            c.drawText(mine.points + " pontos", tx, b.top + 94 * k, pts);
+            String gapText = other == null ? mine.played + " jogos"
+                    : mine.rank == 1 ? mine.played + " jogos · " + Math.max(0, mine.points - other.points) + " pts à frente do 2º"
+                    : mine.played + " jogos · " + Math.max(0, other.points - mine.points) + " pts atrás do líder";
+            c.drawText(ellipsize(gapText, small, right - tx), tx, b.top + 124 * k, small);
+            fill.setColor(mix(0xFFE5E5EA, 0xFF3A3A3C, night));
+            c.drawRect(x, b.top + 150 * k, right, b.top + 151.5f * k, fill);
+            String[] vals = {String.valueOf(mine.win), String.valueOf(mine.draw), String.valueOf(mine.loss), (mine.diff > 0 ? "+" : "") + mine.diff};
+            String[] labels = {"vitórias", "empates", "derrotas", "saldo"};
+            float colW = (right - x) / 4;
+            for (int i = 0; i < 4; i++) {
+                int col = i == 3 ? (mine.diff > 0 ? mix(WIN, 0xFF30D158, night) : mine.diff < 0 ? mix(LOSS, 0xFFFF453A, night) : ink) : ink;
+                Paint v = Ui.text(Ui.semibold, 30 * k, col);
+                float cx = x + colW * i + colW / 2;
+                c.drawText(vals[i], cx - v.measureText(vals[i]) / 2, b.top + 192 * k, v);
+                c.drawText(labels[i], cx - small.measureText(labels[i]) / 2, b.top + 218 * k, small);
+            }
+            return;
+        }
+        // a knockout: the round and the tie
+        if (Football.hasBracket(comp)) {
+            Football.Bracket br = football.bracket(comp);
+            if (br == null && !campaignAsked.equals(comp)) {
+                campaignAsked = comp;
+                football.loadBracket(comp, new Runnable() { @Override public void run() { host.redraw(); } });
+            }
+            if (br != null) {
+                for (int r = br.rounds.size() - 1; r >= 0; r--) for (Football.Tie tie : br.rounds.get(r)) {
+                    if (!tie.teamA.contains(Football.TEAM) && !tie.teamB.contains(Football.TEAM)) continue;
+                    Paint round = Ui.text(Ui.semibold, 38 * k, ink), small = Ui.text(Ui.medium, 19 * k, dim);
+                    c.drawText(ellipsize(br.names.get(r), round, right - x), x, b.top + 96 * k, round);
+                    String vs = tie.teamA + (tie.aggA >= 0 ? " " + tie.aggA + " × " + tie.aggB + " " : " × ") + tie.teamB;
+                    Paint ties = Ui.text(Ui.semibold, 22 * k, ink);
+                    c.drawText(ellipsize(vs, ties, right - x), x, b.top + 138 * k, ties);
+                    for (int l = 0; l < Math.min(2, tie.legs.size()); l++) c.drawText(ellipsize(tie.legs.get(l), small, right - x), x, b.top + (172 + 26 * l) * k, small);
+                    return;
+                }
+            }
+        }
+        // else: the record in it this season
+        int w = 0, d = 0, l = 0;
+        for (int i = 1; i < teamSeq.size(); i++) {
+            Football.Game g = teamSeq.get(i);
+            if (g.status != Football.FINISHED || !g.competition.equals(comp)) continue;
+            char r = result(g);
+            if (r == 'V') w++; else if (r == 'E') d++; else if (r == 'D') l++;
+        }
+        Paint v = Ui.text(Ui.semibold, 44 * k, ink), small = Ui.text(Ui.medium, 19 * k, dim);
+        String rec = w + "V " + d + "E " + l + "D";
+        c.drawText(rec, x, b.top + 110 * k, v);
+        c.drawText((w + d + l) == 0 ? "a estreia é o próximo jogo" : (w + d + l) + (w + d + l == 1 ? " jogo nesta temporada" : " jogos nesta temporada"), x, b.top + 146 * k, small);
+    }
+
+    /** The last five results in every championship, oldest to latest, and the points they made. */
+    private void drawForm(Canvas c, float k, float night, RectF b, int ink, int dim) {
+        fill.setColor(mix(0xFFFFFFFF, 0xFF1C1C1E, night));
+        c.drawRoundRect(b, 24 * k, 24 * k, fill);
+        float x = b.left + 26 * k, right = b.right - 26 * k;
+        Paint head = Ui.text(Ui.semibold, 21 * k, dim);
+        c.drawText("Últimos 5 jogos", x, b.top + 40 * k, head);
+        List<Football.Game> last = new ArrayList<>();
+        for (int i = 1; i < teamSeq.size() && last.size() < 5; i++) if (teamSeq.get(i).status == Football.FINISHED && result(teamSeq.get(i)) != ' ') last.add(0, teamSeq.get(i));
+        if (last.isEmpty()) return;
+        float size = 54 * k, step = size + 14 * k, cy = b.top + 92 * k;
+        int pts = 0, w = 0, d = 0;
+        StringBuilder who = new StringBuilder();
+        for (int i = 0; i < last.size(); i++) {
+            char r = result(last.get(i));
+            resultDot(c, k, x + size / 2 + step * i, cy, size, r, night);
+            if (r == 'V') { pts += 3; w++; } else if (r == 'E') { pts += 1; d++; }
+            who.append(i == 0 ? "" : ", ").append(opponent(last.get(i)));
+        }
+        // The opponents, on as many as two lines (one cut the fifth name short)
+        Paint small = Ui.text(Ui.medium, 17 * k, dim);
+        String[] names = who.toString().split(", ");
+        StringBuilder line1 = new StringBuilder(), line2 = new StringBuilder();
+        for (String nm : names) {
+            String add = (line1.length() == 0 ? "" : ", ") + nm;
+            if (line2.length() == 0 && small.measureText(line1 + add + ",") <= right - x) line1.append(add);
+            else line2.append(line2.length() == 0 ? "" : ", ").append(nm);
+        }
+        if (line2.length() > 0) line1.append(",");
+        float ny = cy + size / 2 + 30 * k;
+        c.drawText(line1.toString(), x, ny, small);
+        if (line2.length() > 0) {
+            ny += 24 * k;
+            c.drawText(ellipsize(line2.toString(), small, right - x), x, ny, small);
+        }
+        int col = pts * 3 >= last.size() * 3 * 2 ? mix(WIN, 0xFF30D158, night) : pts * 3 >= last.size() * 3 ? ink : mix(LOSS, 0xFFFF453A, night);
+        Paint sum = Ui.text(Ui.semibold, 20 * k, col);
+        int l = last.size() - w - d;
+        String line = w + (w == 1 ? " vitória" : " vitórias") + (d > 0 ? ", " + d + (d == 1 ? " empate" : " empates") : "") + (l > 0 ? ", " + l + (l == 1 ? " derrota" : " derrotas") : "")
+                + " · " + pts + " de " + last.size() * 3 + " pontos";
+        c.drawText(ellipsize(line, sum, right - x), x, ny + 34 * k, sum);
+    }
+
+    private void drawCalendar(Canvas c, float k, float night, RectF area, int ink, int dim) {
+        ink = mix(INK, WHITE, night);
+        dim = mix(DIM, 0xFF98989D, night);
+        RectF panel = pickPanel;
+        float w = 1500 * k, h = area.height() + 8 * k;
+        panel.set(area.centerX() - w / 2, area.top - 6 * k, area.centerX() + w / 2, area.top - 6 * k + h);
+        fill.setColor(mix(0xFFFFFFFF, 0xFF1C1C1E, night));
+        c.drawRoundRect(panel, 26 * k, 26 * k, fill);
+        RectF art = new RectF(panel.left, panel.top, panel.left + 420 * k, panel.bottom);
+        drawArt(c, k, art, 26 * k, true);
+        float x = art.right + 44 * k, right = panel.right - 40 * k;
+        title.setColor(ink);
+        c.drawText("Flamengo", x, panel.top + 76 * k, title);
+        float rowH = 84 * k, listTop = panel.top + 110 * k;
+        c.save();
+        c.clipRect(x - 20 * k, listTop, panel.right, listTop + rowH * CAL_VISIBLE);
+        for (int i = 0; i < cal.size(); i++) {
+            float y = listTop + (i - calScroll.value) * rowH;
+            if (y + rowH < listTop || y > listTop + rowH * CAL_VISIBLE) continue;
+            Football.Game g = cal.get(i);
+            if (i == calFocus) {
+                pickLine.set(x - 20 * k, y + 2 * k, panel.right - 20 * k, y + rowH - 2 * k);
+                fill.setColor(mix(0xFFE5E5EA, 0xFF3A3A3C, night));
+                c.drawRoundRect(pickLine, 14 * k, 14 * k, fill);
+            }
+            calRow(c, k, g, x, right, y, i == calFocus, ink, dim, shortDate(g.date) + " · " + clock(g) + " · " + g.competition);
+        }
+        c.restore();
+        if (cal.isEmpty()) {
+            meta.setColor(dim);
+            c.drawText("Sem jogos para mostrar ainda.", x, listTop + 40 * k, meta);
+        }
+        meta.setColor(dim);
+        c.drawText("↑ ↓ navegar · OK abre o app se disponível · ← anos anteriores · Voltar fecha", x, panel.bottom - 28 * k, meta);
+    }
+
+    /** One game of the calendar or the history: the line of `head` and where to watch (or the highlights) above, the teams and the score below. */
+    private void calRow(Canvas c, float k, Football.Game g, float x, float right, float y, boolean focused, int ink, int dim, String head) {
+        boolean live = g.status == Football.LIVE;
+        // Both crests first (Flamengo's own when the list has none), then the text after them.
+        boolean flaHome = g.home.contains(Football.TEAM);
+        String homeLogo = g.homeLogo.isEmpty() && flaHome ? Football.FLAMENGO_LOGO : g.homeLogo;
+        String awayLogo = g.awayLogo.isEmpty() && !flaHome ? Football.FLAMENGO_LOGO : g.awayLogo;
+        String where = g.status == Football.FINISHED ? "▶ Gols no YouTube" : g.broadcast.isEmpty() ? "Transmissão não informada" : "Onde assistir: " + Football.shortBroadcast(g.broadcast);
+        float whereW = Math.min(meta.measureText(where), 430 * k);
+        meta.setColor(live ? ink : dim);
+        c.drawText(ellipsize(head, meta, right - x - whereW - 24 * k), x, y + 30 * k, meta);
+        meta.setColor(dim);
+        drawWhere(c, k, where, right, y + 30 * k, 430 * k, meta, focused);
+        // Second line like the Futebol list: home name, its crest, the score, the away crest, away name.
+        float cx = x + (right - x) / 2, gap = 52 * k, size = 40 * k, base = y + 70 * k;
+        crest(c, cx - gap - size / 2, base - 10 * k, size, homeLogo, Crests.SMALL);
+        crest(c, cx + gap + size / 2, base - 10 * k, size, awayLogo, Crests.SMALL);
+        name.setColor(ink);
+        drawTeamName(c, k, g.home, cx - gap - size - 12 * k, base, 330 * k, true);
+        drawTeamName(c, k, g.away, cx + gap + size + 12 * k, base, 330 * k, false);
+        boolean scored = g.homeGoals >= 0 && g.awayGoals >= 0 && g.status != Football.UPCOMING && !(live && football.scoresOld());
+        String mid = scored ? g.homeGoals + " x " + g.awayGoals : "x";
+        name.setColor(scored ? ink : dim);
+        c.drawText(mid, cx - name.measureText(mid) / 2, base, name);
+        name.setColor(ink);
+    }
+
+    /** "12/11/2022" for "2022-11-12". */
+    private static String fullDate(String date) {
+        return date.length() == 10 ? date.substring(8) + "/" + date.substring(5, 7) + "/" + date.substring(0, 4) : date;
+    }
+
+    /** "38 jogos · 21V 9E 8D": the year's record, Flamengo's side. */
+    private static String record(List<Football.Game> games) {
+        int w = 0, d = 0, l = 0;
+        for (Football.Game g : games) {
+            boolean home = g.home.contains(Football.TEAM);
+            int mine = home ? g.homeGoals : g.awayGoals, theirs = home ? g.awayGoals : g.homeGoals;
+            if (mine > theirs) w++; else if (mine == theirs) d++; else l++;
+        }
+        return games.size() + (games.size() == 1 ? " jogo" : " jogos") + " · " + w + "V " + d + "E " + l + "D";
+    }
+
+    private void drawHistory(Canvas c, float k, float night, RectF area, int ink, int dim) {
+        RectF panel = pickPanel, line = pickLine;
+        float w = 1500 * k, h = area.height() + 8 * k;
+        panel.set(area.centerX() - w / 2, area.top - 6 * k, area.centerX() + w / 2, area.top - 6 * k + h);
+        fill.setColor(mix(0xFFFFFFFF, 0xFF1C1C1E, night));
+        c.drawRoundRect(panel, 26 * k, 26 * k, fill);
+        RectF art = new RectF(panel.left, panel.top, panel.left + 420 * k, panel.bottom);
+        drawArt(c, k, art, 26 * k, true);
+        float x = art.right + 44 * k, right = panel.right - 40 * k;
+        title.setColor(ink);
+        c.drawText("Histórico", x, panel.top + 76 * k, title);
+        // The search button, at the right of the heading
+        String label = "Buscar";
+        float bw = 190 * k, bh = 60 * k, bx = right - bw, by = panel.top + 36 * k;
+        boolean searchFocus = hFocus < 0;
+        line.set(bx, by, bx + bw, by + bh);
+        fill.setColor(searchFocus ? 0xFF0A84FF : mix(0xFFE5E5EA, 0xFF3A3A3C, night));
+        c.drawRoundRect(line, bh / 2, bh / 2, fill);
+        strong.setColor(searchFocus ? 0xFFFFFFFF : ink);
+        drawLens(c, k, bx + 24 * k, by + bh / 2, searchFocus ? 0xFFFFFFFF : ink);
+        c.drawText(label, bx + 64 * k, by + bh / 2 + Ui.halfCap(strong), strong);
+        float listTop = panel.top + 104 * k, listH = panel.bottom - 56 * k - listTop;
+        histViewH = listH / k;
+        float maxScroll = Math.max(0, (hrows.isEmpty() ? 0 : hrows.get(hrows.size() - 1).top + hrows.get(hrows.size() - 1).height) - histViewH);
+        if (histScroll.target > maxScroll) histScroll.target = maxScroll;
+        c.save();
+        c.clipRect(x - 20 * k, listTop, panel.right, listTop + listH);
+        for (int i = 0; i < hrows.size(); i++) {
+            HRow r = hrows.get(i);
+            float y = listTop + (r.top - histScroll.value) * k, rh = r.height * k;
+            if (y + rh < listTop || y > listTop + listH) continue;
+            boolean on = i == hFocus;
+            if (on && r.type != H_COMP) {
+                line.set(x - 20 * k, y + 2 * k, panel.right - 20 * k, y + rh - 2 * k);
+                fill.setColor(mix(0xFFE5E5EA, 0xFF3A3A3C, night));
+                c.drawRoundRect(line, 14 * k, 14 * k, fill);
+            }
+            if (r.type == H_YEAR) {
+                boolean open = openYears.contains(r.year);
+                strong.setColor(ink);
+                float base = y + rh / 2 + Ui.halfCap(strong);
+                c.drawText((open ? "▾  " : "▸  ") + r.year, x, base, strong);
+                String info;
+                if (football.seasonBusy(r.year) && r.count < 0) info = "carregando…";
+                else if (r.count < 0) info = open ? "sem conexão" : "";
+                else info = r.count == 0 ? "sem jogos" : record(football.season(r.year));
+                meta.setColor(dim);
+                c.drawText(info, right - meta.measureText(info), base, meta);
+            } else if (r.type == H_COMP) {
+                float bs = badge(c, k, r.text, x + 24 * k, y + rh / 2 + 6 * k, 36 * k, night > 0.5f);
+                comp.setColor(dim);
+                String text = r.text + " · " + r.count;
+                c.drawText(ellipsize(text, comp, right - x - 80 * k), x + 24 * k + (bs > 0 ? bs + 12 * k : 0), y + rh / 2 + 6 * k + Ui.halfCap(comp), comp);
+            } else {
+                calRow(c, k, r.game, x, right, y, on, ink, dim, fullDate(r.game.date) + " · " + clock(r.game));
+            }
+        }
+        c.restore();
+        meta.setColor(dim);
+        c.drawText("↑ ↓ navegar · OK abre o ano ou os gols no YouTube · Voltar fecha", x, panel.bottom - 22 * k, meta);
+    }
+
     // MARK: - Picker
 
     private void drawPicker(Canvas c, float k, float night, RectF area, int ink, int dim) {
@@ -2652,11 +4040,21 @@ final class FootballPanel {
             }
             float bw = badge(c, k, label, panel.left + 92 * k, y + rowH / 2, 36 * k, night > 0.5f);
             float slot = Math.max(bw, 36 * k) + 14 * k;      // the names line up, with or without a picture
-            c.drawText(ellipsize(label, strong, 780 * k - slot), panel.left + 92 * k + slot, base, strong);
+            boolean fresh = Football.undecided(pickList.get(i - 2));      // never explicitly turned on or off
+            String since = Football.firstSeen(pickList.get(i - 2));
+            float tagW = 0;
+            if (fresh || since != null) {
+                String day = since == null ? "" : since.substring(8) + "/" + since.substring(5, 7);
+                String tag = !fresh ? "desde " + day : since == null ? "NOVO" : "NOVO · " + day;
+                tagW = meta.measureText(tag) + 24 * k;
+                meta.setColor(0xFF0A84FF);
+                c.drawText(tag, panel.right - 36 * k - meta.measureText(tag), base, meta);
+            }
+            c.drawText(ellipsize(label, strong, 780 * k - slot - tagW), panel.left + 92 * k + slot, base, strong);
         }
         c.restore();
         meta.setColor(dim);
-        String back = "OK marca ou desmarca · Voltar conclui";
+        String back = "OK marca ou desmarca · NOVO = ainda desligado · Voltar conclui";
         c.drawText(back, panel.centerX() - meta.measureText(back) / 2, panel.bottom - 26 * k, meta);
     }
 }
