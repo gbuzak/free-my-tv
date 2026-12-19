@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1c1c1e">
+<title>Futebol</title>
+<style>
+:root{--bg:#ececef;--card:#fff;--ink:#1d1d1f;--dim:#6e6e73;--blue:#0a7aff;--head:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#242426;--ink:#f5f5f7;--dim:#98989f;--blue:#4aa3ff;--head:#2c2c2e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.35 system-ui,sans-serif;padding:10px 10px 40px}
+header{display:flex;justify-content:space-between;align-items:baseline;margin:4px 4px 10px}h1{font-size:22px;margin:0}
+small,.dim{color:var(--dim);font-size:12px}button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+.head{display:block;width:100%;text-align:left;background:var(--head);border-radius:12px;padding:12px 14px;font-weight:700;margin-top:10px}
+.day{font-weight:700;margin:14px 6px 2px}.comp{display:block;width:100%;text-align:left;padding:12px 6px 6px;color:var(--dim);font-weight:600}
+.game{background:var(--card);border-radius:12px;padding:10px 12px;margin-top:6px}
+.row{display:grid;grid-template-columns:48px 1fr auto 1fr;gap:8px;align-items:center}
+.when{font-weight:700;font-size:14px}.when.live{color:#e0352b}
+.team{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}.home{justify-content:flex-end;text-align:right}
+.team img{width:22px;height:22px;object-fit:contain;flex:none}.score{font-weight:800;font-size:17px;white-space:nowrap}
+.info{display:flex;justify-content:space-between;gap:10px;margin:6px 0 0 56px;font-size:12px;color:var(--dim)}
+.info a{color:var(--blue);text-decoration:none;text-align:right}.info span:last-child{text-align:right}
+.note{text-align:center;color:var(--dim);margin:24px 10px}
+</style>
+</head>
+<body>
+<header><h1>Futebol</h1><small id="stamp"></small></header>
+<main id="list"><p class="note">Carregando os jogos…</p></main>
+<script>
+"use strict";
+const D={"aliases": {"ne revolution": "New England Revolution", "ny red bulls": "Red Bull New York", "v whitecaps": "Vancouver Whitecaps", "slavia praga": "Slavia Prague", "athletico pr": "Athletico Paranaense", "bayern de munique": "Bayern Munich", "hamburgo": "Hamburg", "internazionale": "Inter Milan", "psg": "Paris Saint-Germain", "pumas": "UNAM", "sporting kc": "Sporting Kansas City", "tigres": "Tigres UANL", "betis": "Real Betis", "spartak": "Spartak Moscow", "man city": "Manchester City", "man united": "Manchester United", "spurs": "Tottenham Hotspur", "wolves": "Wolverhampton Wanderers", "atletico de madrid": "Atletico Madrid", "la galaxy": "LA Galaxy", "olympique de marseille": "Marseille", "olympique marseille": "Marseille", "olympique lyonnais": "Lyon", "sparta praha": "Sparta Prague", "bohemians": "Bohemians 1905", "dep maldonado": "Deportivo Maldonado", "liverpool uru": "Liverpool Montevideo", "juventud uru": "Juventud", "shamal": "Al Shamal", "auxerre": "AJ Auxerre", "rennes": "Stade Rennais", "le havre": "Le Havre AC", "al taawon": "Al Taawoun", "copenhagen": "F.C. Kobenhavn", "iberia tbilisi": "Iberia 1999", "brondby": "Brondby IF", "sonderjyske": "Sonderjyske Fodbold", "america mex": "America", "salamanca": "Salamanca UDS", "jaen": "Real Jaen", "sj earthquakes": "San Jose Earthquakes", "azerbaijao": "Azerbaijan", "bielorrussia": "Belarus", "belgica": "Belgium", "bosnia e herzegovina": "Bosnia-Herzegovina", "croacia": "Croatia", "chipre": "Cyprus", "republica tcheca": "Czechia", "tchequia": "Czechia", "dinamarca": "Denmark", "inglaterra": "England", "estonia": "Estonia", "ilhas faroe": "Faroe Islands", "finlandia": "Finland", "franca": "France", "alemanha": "Germany", "grecia": "Greece", "hungria": "Hungary", "islandia": "Iceland", "italia": "Italy", "cazaquistao": "Kazakhstan", "letonia": "Latvia", "lituania": "Lithuania", "luxemburgo": "Luxembourg", "moldavia": "Moldova", "paises baixos": "Netherlands", "macedonia do norte": "North Macedonia", "irlanda do norte": "Northern Ireland", "noruega": "Norway", "polonia": "Poland", "irlanda": "Republic of Ireland", "romenia": "Romania", "escocia": "Scotland", "servia": "Serbia", "eslovaquia": "Slovakia", "eslovenia": "Slovenia", "espanha": "Spain", "suecia": "Sweden", "suica": "Switzerland", "turquia": "Turkiye", "ucrania": "Ukraine", "pais de gales": "Wales", "gales": "Wales", "armenia": "Armenia", "albania": "Albania"}, "nations": [["Brasil", "Brazil"], ["Argentina", "Argentina"], ["França", "France"], ["Inglaterra", "England"], ["Espanha", "Spain"], ["Alemanha", "Germany"], ["Portugal", "Portugal"], ["Itália", "Italy"], ["Países Baixos", "Netherlands"], ["Holanda", "Netherlands"], ["Bélgica", "Belgium"], ["Croácia", "Croatia"], ["Uruguai", "Uruguay"], ["Colômbia", "Colombia"], ["México", "Mexico"], ["Estados Unidos", "United States"], ["EUA", "United States"], ["Japão", "Japan"], ["Coreia do Sul", "South Korea"], ["Marrocos", "Morocco"], ["Senegal", "Senegal"], ["Suíça", "Switzerland"], ["Dinamarca", "Denmark"], ["Chile", "Chile"], ["Equador", "Ecuador"], ["Paraguai", "Paraguay"], ["Peru", "Peru"], ["Canadá", "Canada"], ["Austrália", "Australia"], ["Nigéria", "Nigeria"], ["Egito", "Egypt"], ["Suécia", "Sweden"], ["Noruega", "Norway"], ["Áustria", "Austria"], ["Polônia", "Poland"], ["Ucrânia", "Ukraine"], ["Turquia", "Türkiye"], ["Sérvia", "Serbia"], ["Escócia", "Scotland"], ["País de Gales", "Wales"], ["República Tcheca", "Czechia"], ["Tchéquia", "Czechia"], ["Venezuela", "Venezuela"], ["Argélia", "Algeria"], ["Costa do Marfim", "Ivory Coast"], ["Camarões", "Cameroon"], ["Irã", "Iran"], ["Arábia Saudita", "Saudi Arabia"], ["Gana", "Ghana"], ["Tunísia", "Tunisia"], ["Costa Rica", "Costa Rica"], ["Bolívia", "Bolivia"], ["África do Sul", "South Africa"], ["Mali", "Mali"], ["Panamá", "Panama"], ["Jamaica", "Jamaica"], ["Albânia", "Albania"], ["Armênia", "Armenia"], ["Azerbaijão", "Azerbaijan"], ["Belarus", "Belarus"], ["Bielorrússia", "Belarus"], ["Bósnia e Herzegovina", "Bosnia-Herzegovina"], ["Bulgária", "Bulgaria"], ["Chipre", "Cyprus"], ["Estônia", "Estonia"], ["Ilhas Faroé", "Faroe Islands"], ["Finlândia", "Finland"], ["Geórgia", "Georgia"], ["Grécia", "Greece"], ["Hungria", "Hungary"], ["Islândia", "Iceland"], ["Israel", "Israel"], ["Cazaquistão", "Kazakhstan"], ["Kosovo", "Kosovo"], ["Letônia", "Latvia"], ["Liechtenstein", "Liechtenstein"], ["Lituânia", "Lithuania"], ["Luxemburgo", "Luxembourg"], ["Malta", "Malta"], ["Moldávia", "Moldova"], ["Montenegro", "Montenegro"], ["Macedônia do Norte", "North Macedonia"], ["Irlanda do Norte", "Northern Ireland"], ["Irlanda", "Republic of Ireland"], ["Romênia", "Romania"], ["San Marino", "San Marino"], ["Eslováquia", "Slovakia"], ["Eslovênia", "Slovenia"], ["Andorra", "Andorra"], ["Gibraltar", "Gibraltar"], ["Trinidad e Tobago", "Trinidad and Tobago"], ["Antigua e Barbuda", "Antigua and Barbuda"], ["Ilhas Caymã", "Cayman Islands"], ["Guiana", "Guyana"], ["Martinica", "Martinique"], ["Guadalupe", "Guadeloupe"], ["Cuba", "Cuba"], ["Curaçao", "Curacao"], ["Haiti", "Haiti"], ["Honduras", "Honduras"], ["Guatemala", "Guatemala"], ["El Salvador", "El Salvador"], ["Suriname", "Suriname"], ["Barbados", "Barbados"], ["Aruba", "Aruba"], ["Bonaire", "Bonaire"], ["Nicarágua", "Nicaragua"], ["Belize", "Belize"], ["Cabo Verde", "Cape Verde"], ["RD Congo", "DR Congo"], ["Burkina Faso", "Burkina Faso"], ["Angola", "Angola"], ["Catar", "Qatar"], ["Iraque", "Iraq"], ["Uzbequistão", "Uzbekistan"], ["Jordânia", "Jordan"], ["China", "China"], ["Índia", "India"], ["Nova Zelândia", "New Zealand"], ["Emirados Árabes Unidos", "United Arab Emirates"], ["Omã", "Oman"], ["Rússia", "Russia"], ["Singapura", "Singapore"], ["Síria", "Syria"], ["Kuwait", "Kuwait"], ["Líbano", "Lebanon"], ["Indonésia", "Indonesia"], ["Palestina", "Palestine"], ["Bahrein", "Bahrain"], ["Iêmen", "Yemen"], ["Malásia", "Malaysia"], ["Vietnã", "Vietnam"], ["Taipé Chinês", "Chinese Taipei"], ["Quirguistão", "Kyrgyz Republic"], ["Essuatíni", "Eswatini"], ["Tailândia", "Thailand"], ["Filipinas", "Philippines"], ["Coreia do Norte", "North Korea"]], "excluded": ["Campeonato Carioca (3ª div.)", "Copa Paraíba", "Campeonato Peruano", "Copa da Liga do Peru", "Campeonato Suíço", "Campeonato Grego", "Campeonato Japonês", "Campeonato Chinês", "UEFA Nations League - C", "UEFA Nations League - D", "CONCACAF Nations League", "Central American Cup", "Caribbean Cup", "Campeonato Brasiliense (2ª div.)", "Copa Santa Catarina", "Taça Fares Lopes", "Campeonato Russo", "Campeonato Sérvio", "Campeonato Alemão (2ª div.)", "Campeonato Inglês (2ª div.)", "Campeonato Inglês (4ª div.)", "Campeonato Italiano (2ª div.)", "Campeonato Neerlandês (2ª div.)", "Copa da Liga Escocesa", "Copa da Rússia", "Campeonato Uruguaio (2ª div.)", "AFC Champions League 2", "Campeonato Egípcio", "Campeonato Australiano", "Campeonato Carioca (4ª div.)", "Copa Paraná", "Liga dos Campeões da AFC 2", "Campeonato Inglês (3ª div.)", "Copa da Rainha", "Campeonato Italiano (3ª div.)", "UEFA Nations League - B", "Supercopa Saudita", "Supercopa Catar-Emirados Árabes"], "full": {"725": "Campeonato Neerlandês", "715": "Campeonato Português", "700": "Campeonato Inglês", "740": "Campeonato Espanhol", "730": "Campeonato Italiano", "720": "Campeonato Alemão", "710": "Campeonato Francês", "3901": "Campeonato Belga", "3946": "Campeonato Turco", "735": "Campeonato Escocês", "3945": "Campeonato Sueco", "3913": "Campeonato Dinamarquês"}};
+const SITE="https://futnatv.net/", ESPN="https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?limit=900&dates=";
+const norm=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/ø/g,"o").replace(/æ/g,"ae").replace(/ß/g,"ss").replace(/[^a-z0-9]+/g," ").trim();
+const STOP=new Set("fc cf sc ac afc club de da do del the fk sk cd cp as ss us ssc rc rcd ud sd ca cs bk if ik sv vfb vfl tsv fsv".split(" "));
+const ALIAS=Object.assign({},D.aliases);D.nations.forEach(([pt,en])=>ALIAS[norm(pt)]=en);
+const words=n=>{let s=norm(n);if(ALIAS[s])s=norm(ALIAS[s]);return new Set(s.split(" ").filter(t=>t&&!STOP.has(t)))};
+function sim(x,y){if(!x.size||!y.size)return 0;let c=0;x.forEach(t=>{if(y.has(t))c++});
+ if(!c)x.forEach(t=>y.forEach(u=>{if(t.length>=4&&u.length>=4&&(t.startsWith(u)||u.startsWith(t)))c++}));
+ return Math.min(1,c/Math.min(x.size,y.size))}
+const excluded=new Set(D.excluded);
+const womenOrYouth=c=>{const n=c.toLowerCase(),y=/\bsub[- ]?\d+/.test(n);if(n.includes("copa do mundo")&&!y)return false;return y||/femin|women|nwsl|\bfem\b|\bw\b/.test(n)};
+const hidden=g=>excluded.has(g.competition)||[g.competition,g.home,g.away].some(womenOrYouth)||/ F$/.test(g.home)||/ F$/.test(g.away);
+const fmt=(t,o)=>new Intl.DateTimeFormat("pt-BR",Object.assign({timeZone:"America/Sao_Paulo"},o)).format(t);
+const keyOf=t=>new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo"}).format(t);
+const dayKey=n=>keyOf(Date.now()+n*864e5);
+const pathOf=n=>n===0?"":n===1?"amanha":n===-1?"ontem":n>1?"d"+n:"d-"+(-n);
+const site={}, espn={};            // by date key
+async function get(url){const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw new Error(r.status);return r}
+async function loadSite(n){
+ const h=await (await get(SITE+pathOf(n))).text(), m="window.__FUTNATV_INITIAL_SCHEDULE__=", at=h.indexOf(m);
+ if(at<0)throw new Error("futnatv");
+ const root=JSON.parse(h.slice(at+m.length,h.indexOf("<\/script>",at)).trim().replace(/;$/,""));
+ const days=root.payload.schedule, day=days.find(d=>d.key===root.dateKey)||days[0], key=root.dateKey||day.key;
+ site[key]=(day?day.games:[]).map(r=>({date:key,time:r.time||"",competition:(r.competition||"").trim(),round:r.round||"",home:(r.home||"").trim(),away:(r.away||"").trim(),
+  broadcast:(r.broadcast||"").replace(/<>/g,"").trim(),youtube:r.youtubeUrl||"",start:Date.parse(key+"T"+(r.time||"").replace(/h(\d*)/,(x,mm)=>":"+(mm||"00"))+":00-03:00")})).filter(g=>g.start&&g.home);
+}
+async function loadEspn(n){
+ const key=dayKey(n);const j=await (await get(ESPN+key.replace(/-/g,""))).json();
+ espn[key]=j.events.map(e=>{const c=e.competitions[0],side=s=>c.competitors.find(t=>t.homeAway===s)||{team:{}};const h=side("home"),a=side("away"),st=(e.status||c.status);
+  const names={};[h,a].forEach(t=>names[t.team.id]=t===h?"h":"a");
+  return {league:(e.uid.match(/l:(\d+)/)||[])[1],start:Date.parse(e.date),home:h.team.displayName||"",away:a.team.displayName||"",hw:words(h.team.displayName||""),aw:words(a.team.displayName||""),
+   hl:h.team.logo||"",al:a.team.logo||"",hg:h.score,ag:a.score,state:st.type.state,name:st.type.name,clock:st.displayClock,
+   goals:(c.details||[]).filter(d=>d.scoringPlay&&!d.shootout).map(d=>({side:names[d.team&&d.team.id],who:(d.athletesInvolved&&d.athletesInvolved[0]||{}).shortName||"Gol",at:d.clock&&d.clock.displayValue||""}))}});
+}
+function games(){
+ const events=[].concat(...Object.values(espn)), used=new Set(), list=[];
+ Object.values(site).forEach(day=>day.forEach(s=>{if(hidden(s))return;const g=Object.assign({},s),hw=words(g.home),aw=words(g.away);let best=null,score=0,gap=Infinity;
+  events.forEach(e=>{const d=Math.abs(e.start-g.start);if(d>40*6e4)return;const v=sim(hw,e.hw)+sim(aw,e.aw);if(v>score||v===score&&d<gap){best=e;score=v;gap=d}});
+  if(best&&(score>=1.5||score>=1&&gap<=3e5)){used.add(best);g.e=best}
+  else{const t=events.find(e=>Math.abs(e.start-g.start)<=864e5&&sim(hw,e.hw)+sim(aw,e.aw)>=1.5&&!used.has(e));if(t){used.add(t);g.e=t;g.start=t.start;g.date=keyOf(t.start);g.time=fmt(t.start,{hour:"2-digit",minute:"2-digit"}).replace(":","h")}}
+  list.push(g)}));
+ events.forEach(e=>{const comp=D.full[e.league];if(!comp||used.has(e)||excluded.has(comp)||!site[keyOf(e.start)])return;
+  if(list.some(o=>Math.abs(o.start-e.start)<=864e5&&sim(words(o.home),e.hw)+sim(words(o.away),e.aw)>=1.5))return;
+  list.push({date:keyOf(e.start),time:fmt(e.start,{hour:"2-digit",minute:"2-digit"}).replace(":","h"),competition:comp,round:"",home:e.home,away:e.away,broadcast:"",youtube:"",start:e.start,e})});
+ const now=Date.now();
+ list.forEach(g=>{const e=g.e;g.status=e?(e.name==="STATUS_POSTPONED"||e.name==="STATUS_CANCELED"?"off":e.state==="in"?"live":e.state==="post"?"done":"next"):now<g.start?"next":now<g.start+115*6e4?"live":"done"});
+ return list.sort((a,b)=>a.start-b.start);
+}
+const FLAGS=[["CONCACAF","🌎"],["UEFA","🇪🇺"],["Eliminat","🌍"],["Amistoso","🌍"],["Portugal","🇵🇹"],["Brasileir","🇧🇷"],["Copa do Brasil","🇧🇷"],["Carioca","🇧🇷"],["Paulista","🇧🇷"],["Libertadores","🌎"],["Sul-Americana","🌎"],["Champions League","🇪🇺"],["Europa League","🇪🇺"],["Conference","🇪🇺"],["Ingl","🏴󠁧󠁢󠁥󠁮󠁧󠁿"],["Escoc","🏴󠁧󠁢󠁳󠁣󠁴󠁿"],["Espanh","🇪🇸"],["Copa do Rei","🇪🇸"],["Itali","🇮🇹"],["Itáli","🇮🇹"],["Alem","🇩🇪"],["Franc","🇫🇷"],["Portugu","🇵🇹"],["Neerland","🇳🇱"],["Belg","🇧🇪"],["Turc","🇹🇷"],["Noruegu","🇳🇴"],["Suec","🇸🇪"],["Dinamarq","🇩🇰"],["Tcheco","🇨🇿"],["Argentin","🇦🇷"],["Uruguai","🇺🇾"],["Mexican","🇲🇽"],["MLS","🇺🇸"],["Saudit","🇸🇦"],["Africana","🌍"],["Intercontinental","🌍"]];
+const flag=c=>(FLAGS.find(f=>c.includes(f[0]))||[0,"⚽"])[1];
+const group=c=>/Brasileir|Copa do Brasil|Carioca|Paulista/.test(c)?0:/Libertadores|Sul-Americana|Champions League|Europa League|Conference League|Mundial de Clubes/.test(c)?1:/Tchec/.test(c)?5:/Nations League|Amistoso|Eliminat|Eurocopa|Copa América|Copa Africana|Copa do Mundo/.test(c)?4:/Ingl|Espanh|Copa do Rei|Itali|Itáli|Alem|Franc|Portugu|Neerland|Belg|Turc|Escoc|Suec|Dinamarq|Noruegu/.test(c)?2:3;
+const el=(tag,cls,text)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(text!=null)x.textContent=text;return x};
+const open={LIVE:true,NEXT:true,TOMORROW:false,DONE:false,AHEAD:false,PAST:false}, closedComp=new Set();
+function card(g){
+ const e=g.e,c=el("div","game"),r=el("div","row");
+ const when=el("div","when"+(g.status==="live"?" live":""),g.status==="live"?(e?(e.name==="STATUS_HALFTIME"?"Int.":e.clock):"Ao vivo"):g.status==="done"?"Fim":g.status==="off"?"Adiado":g.time);
+ const team=(name,logo,cls)=>{const t=el("div","team "+cls),n=el("span",null,name),i=el("img");i.alt="";i.loading="lazy";if(logo)i.src=logo;else i.style.visibility="hidden";cls==="home"?t.append(n,i):t.append(i,n);return t};
+ const played=e&&(g.status==="live"||g.status==="done");
+ r.append(when,team(g.home,e&&e.hl,"home"),el("div","score",played?e.hg+" × "+e.ag:"×"),team(g.away,e&&e.al,"away"));c.append(r);
+ if(played&&e.goals.length){const goals=el("div","info");["h","a"].forEach(s=>goals.append(el("span",null,e.goals.filter(x=>x.side===s).map(x=>x.who+" "+x.at).join(", "))));c.append(goals)}
+ const info=el("div","info");info.append(el("span",null,g.round));
+ if(g.youtube&&/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(g.youtube)){const a=el("a",null,g.broadcast||"YouTube");a.href=g.youtube;a.target="_blank";a.rel="noopener";info.append(a)}else info.append(el("span",null,g.broadcast||"Sem transmissão"));
+ c.append(info);return c}
+function block(box,list,keyPrefix){
+ const by=new Map();list.forEach(g=>{if(!by.has(g.competition))by.set(g.competition,[]);by.get(g.competition).push(g)});
+ const brl=c=>/Brasileir.o - S.rie A$/.test(c)?0:1;
+ [...by].sort((a,b)=>brl(a[0])-brl(b[0])||group(a[0])-group(b[0])||a[0].localeCompare(b[0])).forEach(([comp,gs])=>{
+  const k=keyPrefix+comp,shut=closedComp.has(k),h=el("button","comp",flag(comp)+"  "+comp+"  · "+gs.length+(gs.length>1?" jogos ":" jogo ")+(shut?"▸":"▾"));
+  h.onclick=()=>{shut?closedComp.delete(k):closedComp.add(k);draw()};box.append(h);if(!shut)gs.forEach(g=>box.append(card(g)))})}
+let failed=false;
+function draw(){
+ const all=games(),today=dayKey(0),tom=dayKey(1),box=document.createDocumentFragment();
+ const sec=(id,title,list,extra)=>{if(!list.length&&!extra)return;const h=el("button","head",(open[id]?"▾  ":"▸  ")+title+(list.length?"  ("+list.length+")":""));
+  h.onclick=()=>{open[id]=!open[id];if(open[id])more(id);draw()};box.append(h);if(!open[id])return;
+  if(id==="AHEAD"||id==="PAST"){if(!list.length)box.append(el("p","note","Carregando…"));
+   const days=[...new Set(list.map(g=>g.date))];if(id==="PAST")days.reverse();
+   days.forEach(d=>{const dd=fmt(Date.parse(d+"T12:00:00-03:00"),{weekday:"long",day:"2-digit",month:"2-digit"});box.append(el("div","day",dd));block(box,list.filter(g=>g.date===d),id+d)})}
+  else block(box,list,id)};
+ const short=k=>k.slice(8)+"/"+k.slice(5,7);
+ const live=all.filter(g=>g.status==="live"),next=all.filter(g=>g.date===today&&g.status==="next"),done=all.filter(g=>g.date===today&&g.status==="done");
+ sec("LIVE","Ao vivo",live);sec("NEXT","Hoje  "+short(today),next);sec("DONE","Encerrados hoje",done);
+ sec("TOMORROW","Amanhã  "+short(tom),all.filter(g=>g.date===tom&&g.status!=="live"));
+ sec("AHEAD","Próximos dias",all.filter(g=>g.date>tom&&g.status!=="live"),true);
+ sec("PAST","Últimos 7 dias",all.filter(g=>g.date<today&&g.status==="done"),true);
+ if(!all.length)box.append(el("p","note",failed?"Não consegui carregar os jogos agora. Tento de novo em um minuto.":"Carregando os jogos…"));
+ document.getElementById("list").replaceChildren(box)}
+async function load(ns){const r=await Promise.allSettled([].concat(...ns.map(n=>[loadSite(n),loadEspn(n)])));failed=r.some(x=>x.status==="rejected");
+ document.getElementById("stamp").textContent=(failed?"Falhou parte às ":"Atualizado às ")+fmt(Date.now(),{hour:"2-digit",minute:"2-digit"});draw()}
+const asked=new Set();
+function more(id){if(asked.has(id))return;if(id==="AHEAD"){asked.add(id);load([2,3,4,5,6,7])}if(id==="PAST"){asked.add(id);load([-1,-2,-3,-4,-5,-6,-7])}}
+let last=0,busy=false;
+async function refresh(){if(busy||document.hidden)return;busy=true;last=Date.now();try{await load([0,1])}finally{busy=false}}
+setInterval(refresh,60000);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()-last>30000)refresh()});
+refresh();
+</script>
+</body>
+</html>
