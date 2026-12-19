@@ -15,12 +15,15 @@ small,.dim{color:var(--dim);font-size:12px}button{font:inherit;color:inherit;bor
 .head{display:block;width:100%;text-align:left;background:var(--head);border-radius:12px;padding:12px 14px;font-weight:700;margin-top:10px}
 .day{font-weight:700;margin:14px 6px 2px}.comp{display:block;width:100%;text-align:left;padding:12px 6px 6px;color:var(--dim);font-weight:600}
 .game{background:var(--card);border-radius:12px;padding:10px 12px;margin-top:6px}
-.row{display:grid;grid-template-columns:48px 1fr auto 1fr;gap:8px;align-items:center}
+.row{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center}
 .when{font-weight:700;font-size:14px}.when.live{color:#e0352b}
-.team{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}.home{justify-content:flex-end;text-align:right}
-.team img{width:22px;height:22px;object-fit:contain;flex:none}.score{font-weight:800;font-size:17px;white-space:nowrap}
-.info{display:flex;justify-content:space-between;gap:10px;margin:6px 0 0 56px;font-size:12px;color:var(--dim)}
-.info a{color:var(--blue);text-decoration:none;text-align:right}.info span:last-child{text-align:right}
+.team{display:grid;grid-template-columns:22px minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:3px 0}
+.team img{width:22px;height:22px;object-fit:contain}.name{overflow-wrap:break-word}
+.score{font-weight:800;font-size:18px;min-width:18px;text-align:right}
+.red{display:inline-block;width:9px;height:12px;border-radius:2px;background:#e0352b;margin-left:5px;vertical-align:-1px}
+.events{grid-column:2/4;color:var(--dim);font-size:12px}
+.info{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin:6px 0 0 54px;font-size:12px;color:var(--dim)}
+.info a{color:var(--blue);text-decoration:none}
 .note{text-align:center;color:var(--dim);margin:24px 10px}
 </style>
 </head>
@@ -61,6 +64,7 @@ async function loadEspn(n){
   const names={};[h,a].forEach(t=>names[t.team.id]=t===h?"h":"a");
   return {league:(e.uid.match(/l:(\d+)/)||[])[1],start:Date.parse(e.date),home:h.team.displayName||"",away:a.team.displayName||"",hw:words(h.team.displayName||""),aw:words(a.team.displayName||""),
    hl:h.team.logo||"",al:a.team.logo||"",hg:h.score,ag:a.score,state:st.type.state,name:st.type.name,clock:st.displayClock,
+   reds:(c.details||[]).filter(d=>d.redCard).map(d=>({side:names[d.team&&d.team.id],who:(d.athletesInvolved&&d.athletesInvolved[0]||{}).shortName||"Expulsão",at:d.clock&&d.clock.displayValue||""})),
    goals:(c.details||[]).filter(d=>d.scoringPlay&&!d.shootout).map(d=>({side:names[d.team&&d.team.id],who:(d.athletesInvolved&&d.athletesInvolved[0]||{}).shortName||"Gol",at:d.clock&&d.clock.displayValue||""}))}});
 }
 function games(){
@@ -85,10 +89,15 @@ const open={LIVE:true,NEXT:true,TOMORROW:false,DONE:false,AHEAD:false,PAST:false
 function card(g){
  const e=g.e,c=el("div","game"),r=el("div","row");
  const when=el("div","when"+(g.status==="live"?" live":""),g.status==="live"?(e?(e.name==="STATUS_HALFTIME"?"Int.":e.clock):"Ao vivo"):g.status==="done"?"Fim":g.status==="off"?"Adiado":g.time);
- const team=(name,logo,cls)=>{const t=el("div","team "+cls),n=el("span",null,name),i=el("img");i.alt="";i.loading="lazy";if(logo)i.src=logo;else i.style.visibility="hidden";cls==="home"?t.append(n,i):t.append(i,n);return t};
- const played=e&&(g.status==="live"||g.status==="done");
- r.append(when,team(g.home,e&&e.hl,"home"),el("div","score",played?e.hg+" × "+e.ag:"×"),team(g.away,e&&e.al,"away"));c.append(r);
- if(played&&e.goals.length){const goals=el("div","info");["h","a"].forEach(s=>goals.append(el("span",null,e.goals.filter(x=>x.side===s).map(x=>x.who+" "+x.at).join(", "))));c.append(goals)}
+ const played=e&&(g.status==="live"||g.status==="done"), teams=el("div");
+ [["h",g.home,e&&e.hl,e&&e.hg],["a",g.away,e&&e.al,e&&e.ag]].forEach(([side,name,logo,goals])=>{
+  const t=el("div","team"),i=el("img"),n=el("span","name",name);i.alt="";i.loading="lazy";if(logo)i.src=logo;else i.style.visibility="hidden";
+  const reds=played?e.reds.filter(x=>x.side===side):[];reds.forEach(()=>{const card=el("span","red");card.title="Cartão vermelho";n.append(card)});
+  t.append(i,n,el("span","score",played?goals:""));
+  if(played){const list=a=>a.map(x=>x.who+" "+x.at).join(", "),scored=e.goals.filter(x=>x.side===side);
+   if(scored.length)t.append(el("div","events","⚽ "+list(scored)));if(reds.length)t.append(el("div","events","🟥 "+list(reds)))}
+  teams.append(t)});
+ r.append(when,teams);c.append(r);
  const info=el("div","info");info.append(el("span",null,g.round));
  if(g.youtube&&/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(g.youtube)){const a=el("a",null,g.broadcast||"YouTube");a.href=g.youtube;a.target="_blank";a.rel="noopener";info.append(a)}else info.append(el("span",null,g.broadcast||"Sem transmissão"));
  c.append(info);return c}
