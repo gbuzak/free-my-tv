@@ -20,7 +20,8 @@ small,.dim{color:var(--dim);font-size:12px}button{font:inherit;color:inherit;bor
 .team{display:grid;grid-template-columns:22px minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:3px 0}
 .team img{width:22px;height:22px;object-fit:contain}.name{overflow-wrap:break-word}
 .score{font-weight:800;font-size:18px;min-width:18px;text-align:right}
-.red{display:inline-block;width:9px;height:12px;border-radius:2px;background:#e0352b;margin-left:5px;vertical-align:-1px}
+.red{display:inline-block;width:8px;height:12px;border-radius:2px;background:#e0352b;margin-left:5px;vertical-align:-1px}
+.red.small{width:7px;height:10px;margin:0 2px 0 3px}
 .events{grid-column:2/4;color:var(--dim);font-size:12px}
 .info{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin:6px 0 0 54px;font-size:12px;color:var(--dim)}
 .info a{color:var(--blue);text-decoration:none}
@@ -95,7 +96,7 @@ function card(g){
   const reds=played?e.reds.filter(x=>x.side===side):[];reds.forEach(()=>{const card=el("span","red");card.title="Cartão vermelho";n.append(card)});
   t.append(i,n,el("span","score",played?goals:""));
   if(played){const list=a=>a.map(x=>x.who+" "+x.at).join(", "),scored=e.goals.filter(x=>x.side===side);
-   if(scored.length)t.append(el("div","events","⚽ "+list(scored)));if(reds.length)t.append(el("div","events","🟥 "+list(reds)))}
+   if(scored.length)t.append(el("div","events","⚽ "+list(scored)));if(reds.length){const d=el("div","events"," "+list(reds));d.prepend(el("span","red small"));t.append(d)}}
   teams.append(t)});
  r.append(when,teams);c.append(r);
  const info=el("div","info");info.append(el("span",null,g.round));
